@@ -96,6 +96,87 @@ func TestCodeBlockTabsHaveBackground(t *testing.T) {
 	}
 }
 
+func TestPlainFenceLinesHaveBackground(t *testing.T) {
+	r, err := New(Options{Style: "dark", Width: 40})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := r.Render("```\nThis is plain prose in a fence.\nSecond line.\n```")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, line := range strings.Split(out, "\n") {
+		if strings.TrimSpace(stripANSI(line)) == "" && !strings.Contains(line, "48;") {
+			// empty padded row must still carry background
+			if lipgloss.Width(line) > 0 && !strings.Contains(line, "48;") {
+				t.Fatalf("L%d empty pad lacks bg: %q", i, line)
+			}
+		}
+		holes := visibleWithoutBG(line)
+		if len(holes) > 0 {
+			t.Fatalf("L%d has unstyled text %v in %q", i, holes, line)
+		}
+	}
+}
+
+func stripANSI(s string) string {
+	var b strings.Builder
+	inEsc := false
+	for _, r := range s {
+		if inEsc {
+			if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') {
+				inEsc = false
+			}
+			continue
+		}
+		if r == '\x1b' {
+			inEsc = true
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func visibleWithoutBG(line string) []string {
+	var holes []string
+	activeBG := false
+	i := 0
+	for i < len(line) {
+		if line[i] == '\x1b' && i+1 < len(line) && line[i+1] == '[' {
+			j := i + 2
+			for j < len(line) && !((line[j] >= 'A' && line[j] <= 'Z') || (line[j] >= 'a' && line[j] <= 'z')) {
+				j++
+			}
+			if j < len(line) && line[j] == 'm' {
+				seq := line[i+2 : j]
+				if seq == "" || seq == "0" {
+					activeBG = false
+				} else if strings.Contains(seq, "48") {
+					activeBG = true
+				} else if strings.Contains(seq, "49") {
+					activeBG = false
+				}
+			}
+			if j < len(line) {
+				i = j + 1
+			} else {
+				break
+			}
+			continue
+		}
+		start := i
+		for i < len(line) && line[i] != '\x1b' {
+			i++
+		}
+		run := line[start:i]
+		if run != "" && !activeBG {
+			holes = append(holes, run)
+		}
+	}
+	return holes
+}
+
 func TestExpandTabs(t *testing.T) {
 	got := expandTabs("a\tb\n\tc", 4)
 	want := "a   b\n    c"

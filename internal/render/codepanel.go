@@ -2,6 +2,8 @@ package render
 
 import (
 	"bytes"
+	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -106,7 +108,6 @@ func renderFence(f Fence, width int, bg, theme string, styleCfg ansi.StyleConfig
 	if width <= 0 {
 		width = 80
 	}
-	padStyle := lipgloss.NewStyle().Background(lipgloss.Color(bg))
 
 	// Expand tabs to spaces before highlighting. Literal tabs are drawn by the
 	// terminal as transparent gaps, so they punch holes in the panel background.
@@ -121,17 +122,17 @@ func renderFence(f Fence, width int, bg, theme string, styleCfg ansi.StyleConfig
 	if f.Lang != "" {
 		header = " " + f.Lang + " "
 	}
-	b.WriteString(padLine(header, width, padStyle))
+	b.WriteString(padLine(header, width, bg))
 	b.WriteByte('\n')
 
 	lines := strings.Split(highlighted, "\n")
 	for _, line := range lines {
 		// Defensive: any tab that survived highlighting still needs expansion.
 		line = expandTabsInANSILine(line, 4)
-		b.WriteString(padLine(line, width, padStyle))
+		b.WriteString(padLine(line, width, bg))
 		b.WriteByte('\n')
 	}
-	b.WriteString(padLine("", width, padStyle))
+	b.WriteString(padLine("", width, bg))
 	return strings.TrimRight(b.String(), "\n"), nil
 }
 
@@ -227,64 +228,116 @@ func highlightCode(code, lang, theme string) (string, error) {
 	return strings.TrimRight(buf.String(), "\n"), nil
 }
 
-func padLine(line string, width int, padStyle lipgloss.Style) string {
-	// Plain lines (headers): paint the whole row with the panel background.
-	if !strings.ContainsRune(line, '\x1b') {
-		content := line
-		if lipgloss.Width(content) < width {
-			content += strings.Repeat(" ", width-lipgloss.Width(content))
-		}
-		return padStyle.MaxWidth(width).Width(width).Render(content)
-	}
-
-	// Chroma leaves leading/indent whitespace unstyled, which shows as holes.
-	line = paintBareSpaces(line, padStyle)
+func padLine(line string, width int, bg string) string {
+	line = ensureLineBackground(line, bg)
 	w := lipgloss.Width(line)
-	if w >= width {
-		return line
+	if w < width {
+		line += bgCSI(bg) + strings.Repeat(" ", width-w)
 	}
-	return line + padStyle.Render(strings.Repeat(" ", width-w))
+	// Reset so panel background cannot bleed into following prose lines.
+	return line + "\x1b[0m"
 }
 
-// paintBareSpaces wraps runs of spaces/tabs that sit outside ANSI escapes
-// with the panel background style so indentation is not transparent.
-func paintBareSpaces(line string, padStyle lipgloss.Style) string {
-	var b strings.Builder
-	var spaces strings.Builder
-	flush := func() {
-		if spaces.Len() == 0 {
-			return
-		}
-		b.WriteString(padStyle.Render(spaces.String()))
-		spaces.Reset()
-	}
+// bgCSI returns a truecolor background SGR for a #RRGGBB (or RRGGBB) color.
+func bgCSI(hex string) string {
+	r, g, b := parseHexRGB(hex)
+	return fmt.Sprintf("\x1b[48;2;%d;%d;%dm", r, g, b)
+}
 
-	inEsc := false
-	for _, r := range line {
-		if inEsc {
-			b.WriteRune(r)
-			if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') {
-				inEsc = false
-			}
-			continue
-		}
-		if r == '\x1b' {
-			flush()
-			inEsc = true
-			b.WriteRune(r)
-			continue
-		}
-		if r == ' ' || r == '\t' {
-			if r == '\t' {
-				spaces.WriteByte(' ')
-			} else {
-				spaces.WriteByte(' ')
-			}
-			continue
-		}
-		flush()
-		b.WriteRune(r)
+func parseHexRGB(hex string) (r, g, b int) {
+	hex = strings.TrimPrefix(strings.TrimSpace(hex), "#")
+	if len(hex) != 6 {
+		return 0x1e, 0x1e, 0x2e
 	}
-	flush()
-	return b.String()
+	ri, err1 := strconv.ParseUint(hex[0:2], 16, 8)
+	gi, err2 := strconv.ParseUint(hex[2:4], 16, 8)
+	bi, err3 := strconv.ParseUint(hex[4:6], 16, 8)
+	if err1 != nil || err2 != nil || err3 != nil {
+		return 0x1e, 0x1e, 0x2e
+	}
+	return int(ri), int(gi), int(bi)
+}
+
+// ensureLineBackground makes sure every visible cell on a line has the panel
+// background. Chroma often leaves plain/fallback text unstyled, and \x1b[0m
+// clears the background before trailing padding — both show up as holes.
+func ensureLineBackground(line, bg string) string {
+	if line == "" {
+		return line
+	}
+	set := bgCSI(bg)
+	r, g, b := parseHexRGB(bg)
+	bgParams := fmt.Sprintf("48;2;%d;%d;%d", r, g, b)
+
+	var out strings.Builder
+	bgActive := false
+	i := 0
+	for i < len(line) {
+		if line[i] == '\x1b' && i+1 < len(line) && line[i+1] == '[' {
+			j := i + 2
+			for j < len(line) {
+				c := line[j]
+				if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
+					break
+				}
+				j++
+			}
+			if j >= len(line) {
+				out.WriteString(line[i:])
+				break
+			}
+			seq := line[i+2 : j]
+			code := line[j]
+			if code == 'm' {
+				seq, bgActive = augmentSGR(seq, bgParams, bgActive)
+				out.WriteString("\x1b[")
+				out.WriteString(seq)
+				out.WriteByte('m')
+			} else {
+				out.WriteString(line[i : j+1])
+			}
+			i = j + 1
+			continue
+		}
+
+		start := i
+		for i < len(line) && line[i] != '\x1b' {
+			i++
+		}
+		run := line[start:i]
+		if !bgActive {
+			out.WriteString(set)
+			bgActive = true
+		}
+		out.WriteString(run)
+	}
+	return out.String()
+}
+
+// augmentSGR injects the panel background into SGR params when missing, and
+// reports whether background is active after this sequence.
+func augmentSGR(seq, bgParams string, bgActive bool) (string, bool) {
+	if seq == "" || seq == "0" {
+		return seq, false
+	}
+	parts := strings.Split(seq, ";")
+	hasBG := false
+	resetBG := false
+	for i := 0; i < len(parts); i++ {
+		p := parts[i]
+		if p == "48" || strings.HasPrefix(p, "48:") {
+			hasBG = true
+		}
+		if p == "49" {
+			resetBG = true
+		}
+	}
+	if resetBG {
+		return seq, false
+	}
+	if hasBG {
+		return seq, true
+	}
+	_ = bgActive
+	return seq + ";" + bgParams, true
 }

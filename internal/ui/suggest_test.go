@@ -242,6 +242,78 @@ func TestEnterHelpWithNavDrills(t *testing.T) {
 	}
 }
 
+func TestEscBacksSuggestionDrill(t *testing.T) {
+	m := newTestModel(t)
+	m.ready = true
+	m.width = 80
+	m.height = 24
+	m.textarea = textarea.New()
+	m.textarea.SetHeight(1)
+	m.textarea.SetValue("/show")
+	m.refreshSuggestions()
+
+	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	um := updated.(Model)
+	if cmd != nil {
+		// Enter drill should not quit
+	}
+	if len(um.suggestions) == 0 {
+		t.Fatal("expected topics after drill")
+	}
+
+	updated, cmd = um.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	um = updated.(Model)
+	if cmd != nil {
+		t.Fatal("Esc should not quit during suggestion drill")
+	}
+	if strings.TrimSpace(um.textarea.Value()) != "/show" {
+		t.Fatalf("after Esc input = %q", um.textarea.Value())
+	}
+	found := false
+	for _, s := range um.suggestions {
+		if s.Completion == "/show" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected /show suggestion after back, got %+v", um.suggestions)
+	}
+}
+
+func TestEscDoesNotQuitWhenIdle(t *testing.T) {
+	m := newTestModel(t)
+	m.ready = true
+	m.width = 80
+	m.height = 24
+	m.textarea = textarea.New()
+	m.textarea.SetHeight(1)
+	m.textarea.SetValue("hello")
+	m.refreshSuggestions()
+
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if cmd != nil {
+		t.Fatal("Esc should not quit the TUI")
+	}
+}
+
+func TestSuggestParentInput(t *testing.T) {
+	cases := []struct {
+		in, want string
+	}{
+		{"/show ", "/show"},
+		{"/show info ", "/show "},
+		{"/set parameter ", "/set "},
+		{"/show", "/show"},
+		{"/show info", "/show "},
+	}
+	for _, tc := range cases {
+		if got := suggestParentInput(tc.in); got != tc.want {
+			t.Errorf("suggestParentInput(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestEnterIncompleteSetParameterWaits(t *testing.T) {
 	m := newTestModel(t)
 	m.ready = true

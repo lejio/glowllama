@@ -33,6 +33,7 @@ var (
 // streamEvent is one unit from the Ollama stream goroutine.
 type streamEvent struct {
 	token           string
+	thinking        string
 	done            bool
 	err             error
 	promptEvalCount int
@@ -40,6 +41,16 @@ type streamEvent struct {
 	evalDuration    int64
 	tokensPerSec    float64
 }
+
+// streamPhase is the live status phase while a reply is in flight.
+type streamPhase int
+
+const (
+	phaseIdle streamPhase = iota
+	phaseLoading
+	phaseThinking
+	phaseGenerating
+)
 
 // Config holds startup options for the chat TUI.
 type Config struct {
@@ -68,6 +79,7 @@ type Model struct {
 
 	// In-flight assistant raw markdown.
 	streaming    bool
+	streamPhase  streamPhase
 	streamRaw    string
 	streamCancel context.CancelFunc
 	events       <-chan streamEvent
@@ -86,11 +98,12 @@ type Model struct {
 	histIdx   int // -1 = editing live draft
 	histDraft string
 
-	suggestions []suggestion
-	suggestIdx  int
+	suggestions  []suggestion
+	suggestIdx   int
 	suggestDraft string // typed prefix while ↑/↓ browsing
 	suggestNav   bool   // true while cycling suggestions
-	localModels []string
+	suggestStack []string // prior inputs for Esc back through drills
+	localModels  []string
 
 	width   int
 	height  int
@@ -129,6 +142,8 @@ func New(cfg Config) (*Model, error) {
 	ta.SetHeight(1)
 	ta.ShowLineNumbers = false
 	ta.KeyMap.InsertNewline.SetEnabled(false)
+	ta.MaxWidth = 0 // no cap; follow terminal width
+	applyTextareaStyles(&ta, width)
 
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
@@ -150,6 +165,51 @@ func New(cfg Config) (*Model, error) {
 	return m, nil
 }
 
+// applyTextareaStyles paints the input row with a solid background.
+func applyTextareaStyles(ta *textarea.Model, width int) {
+	_ = width
+	bg := lipgloss.AdaptiveColor{Light: "255", Dark: "236"}
+	base := lipgloss.NewStyle().Background(bg)
+	prompt := lipgloss.NewStyle().Foreground(lipgloss.Color("212")).Background(bg)
+	placeholder := lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Background(bg)
+	text := lipgloss.NewStyle().Background(bg)
+	cursorLine := lipgloss.NewStyle().Background(bg)
+
+	ta.FocusedStyle.Base = base
+	ta.FocusedStyle.Prompt = prompt
+	ta.FocusedStyle.Placeholder = placeholder
+	ta.FocusedStyle.Text = text
+	ta.FocusedStyle.CursorLine = cursorLine
+
+	ta.BlurredStyle.Base = base
+	ta.BlurredStyle.Prompt = prompt.Foreground(lipgloss.Color("244"))
+	ta.BlurredStyle.Placeholder = placeholder
+	ta.BlurredStyle.Text = text.Foreground(lipgloss.Color("245"))
+	ta.BlurredStyle.CursorLine = cursorLine
+}
+
+// padInputLine extends each input row to the full terminal width with background.
+func padInputLine(view string, width int) string {
+	if width <= 0 {
+		return view
+	}
+	bg := lipgloss.NewStyle().Background(lipgloss.AdaptiveColor{Light: "255", Dark: "236"})
+	trimNL := strings.HasSuffix(view, "\n")
+	body := strings.TrimRight(view, "\n")
+	lines := strings.Split(body, "\n")
+	for i, line := range lines {
+		w := lipgloss.Width(line)
+		if w < width {
+			lines[i] = line + bg.Render(strings.Repeat(" ", width-w))
+		}
+	}
+	out := strings.Join(lines, "\n")
+	if trimNL {
+		out += "\n"
+	}
+	return out
+}
+
 // Init implements tea.Model.
 func (m Model) Init() tea.Cmd {
 	return tea.Batch(textarea.Blink, m.spinner.Tick)
@@ -165,7 +225,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.height = msg.Height
 		m.refreshSuggestions()
 		m.layoutViewport()
-		m.textarea.SetWidth(msg.Width - 2)
+		m.textarea.SetWidth(msg.Width)
+		applyTextareaStyles(&m.textarea, msg.Width)
 		_ = m.renderer.SetWidth(m.cfg.Style, m.renderWidth())
 		m.refreshViewport(true)
 		return m, nil
@@ -178,7 +239,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, waitStreamEvent(m.events)
 			}
 			return m, tea.Quit
-		case tea.KeyEsc, tea.KeyCtrlD:
+		case tea.KeyEsc:
+			if m.suggestBack() {
+				return m, nil
+			}
+			return m, nil
+		case tea.KeyCtrlD:
 			if !m.streaming {
 				return m, tea.Quit
 			}
@@ -207,7 +273,11 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if !m.suggestNav || draft == "" {
 					draft = m.textarea.Value()
 				}
-				m.textarea.SetValue(applySuggestion(draft, m.suggestions[idx]))
+				next := applySuggestion(draft, m.suggestions[idx])
+				if len(slashSuggestions(next, m.localModels)) > 0 {
+					m.pushSuggestDrill(draft)
+				}
+				m.textarea.SetValue(next)
 				m.suggestNav = false
 				m.suggestDraft = ""
 				m.syncTextareaHeight()
@@ -247,8 +317,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 
 	case streamTokenMsg:
-		m.streamRaw += msg.Content
-		m.approxTokens += utf8.RuneCountInString(msg.Content)
+		m.applyStreamDelta(msg)
 		m.status = m.streamingStatus()
 		m.refreshViewport(false)
 		cmds = append(cmds, waitStreamEvent(m.events), m.spinner.Tick)
@@ -256,6 +325,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case streamDoneMsg:
 		m.finalizeStream(msg.EvalCount)
 		m.streaming = false
+		m.streamPhase = phaseIdle
 		m.streamCancel = nil
 		m.events = nil
 		if msg.TokensPerSec > 0 {
@@ -276,6 +346,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.finalizeStream(0)
 		}
 		m.streaming = false
+		m.streamPhase = phaseIdle
 		m.streamRaw = ""
 		m.streamCancel = nil
 		m.events = nil
@@ -286,6 +357,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case streamErrMsg:
 		m.streaming = false
+		m.streamPhase = phaseIdle
 		m.streamCancel = nil
 		m.events = nil
 		m.approxTokens = 0
@@ -336,7 +408,7 @@ func (m Model) View() string {
 	if m.showErr != "" {
 		b.WriteString(errStyle.Render("error: "+m.showErr) + "\n")
 	}
-	b.WriteString(m.textarea.View())
+	b.WriteString(padInputLine(m.textarea.View(), m.width))
 	if sug := m.suggestionsView(); sug != "" {
 		b.WriteString("\n")
 		b.WriteString(sug)
@@ -356,16 +428,41 @@ func (m Model) welcome() string {
 }
 
 func (m *Model) streamingStatus() string {
-	elapsed := time.Since(m.streamStart).Seconds()
-	rate := 0.0
-	if elapsed > 0.05 && m.approxTokens > 0 {
-		rate = float64(m.approxTokens) / elapsed
-		m.lastToksPerSec = rate
+	switch m.streamPhase {
+	case phaseLoading:
+		return m.spinner.View() + " loading model…"
+	case phaseThinking:
+		return m.spinner.View() + " thinking…"
+	case phaseGenerating:
+		elapsed := time.Since(m.streamStart).Seconds()
+		rate := 0.0
+		if elapsed > 0.05 && m.approxTokens > 0 {
+			rate = float64(m.approxTokens) / elapsed
+			m.lastToksPerSec = rate
+		}
+		if m.session.Verbose && rate > 0 {
+			return fmt.Sprintf("%s %.1f tok/s · ~%d tokens", m.spinner.View(), rate, m.approxTokens)
+		}
+		return m.spinner.View() + " generating…"
+	default:
+		return m.spinner.View() + " thinking…"
 	}
-	if m.session.Verbose && rate > 0 {
-		return fmt.Sprintf("%s %.1f tok/s · ~%d tokens", m.spinner.View(), rate, m.approxTokens)
+}
+
+func (m *Model) applyStreamDelta(msg streamTokenMsg) {
+	if m.streamPhase == phaseLoading {
+		m.streamPhase = phaseThinking
 	}
-	return m.spinner.View() + " generating…"
+	if msg.Thinking != "" {
+		m.streamPhase = phaseThinking
+	}
+	if msg.Content == "" {
+		// Empty content ticks must not flip status to generating.
+		return
+	}
+	m.streamPhase = phaseGenerating
+	m.streamRaw += msg.Content
+	m.approxTokens += utf8.RuneCountInString(msg.Content)
 }
 
 func (m *Model) startPrompt(prompt string) (tea.Model, tea.Cmd) {
@@ -382,7 +479,12 @@ func (m *Model) startPrompt(prompt string) (tea.Model, tea.Cmd) {
 	m.streamRaw = ""
 	m.approxTokens = 0
 	m.streamStart = time.Now()
-	m.status = m.spinner.View() + " thinking…"
+	if !m.modelLoaded {
+		m.streamPhase = phaseLoading
+	} else {
+		m.streamPhase = phaseThinking
+	}
+	m.status = m.streamingStatus()
 	m.refreshViewport(true)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -413,10 +515,7 @@ func (m *Model) handleEnter() (tea.Model, tea.Cmd) {
 	}
 
 	raw := m.textarea.Value()
-	m.suggestions = nil
-	m.suggestIdx = 0
-	m.suggestNav = false
-	m.suggestDraft = ""
+	m.clearSuggestions()
 
 	if m.multiline {
 		if before, ok := strings.CutSuffix(raw, `"""`); ok {
@@ -485,6 +584,7 @@ func (m *Model) acceptSuggestionOnEnter() bool {
 		// Drill when the user is cycling, or the command requires args.
 		// Optional-arg commands (e.g. /help) still run on Enter if not navigating.
 		if m.suggestNav || suggestRequiresArgs[cmd] {
+			m.pushSuggestDrill(draft)
 			m.textarea.SetValue(next)
 			m.suggestNav = false
 			m.suggestDraft = ""
@@ -498,6 +598,7 @@ func (m *Model) acceptSuggestionOnEnter() bool {
 
 	if suggestionIncomplete(s) {
 		// Placeholders remain (e.g. /save [name], /set parameter …) — don't run.
+		m.pushSuggestDrill(draft)
 		m.textarea.SetValue(next)
 		m.suggestNav = false
 		m.suggestDraft = ""
@@ -623,10 +724,7 @@ func (m *Model) syncTextareaHeight() {
 
 func (m *Model) refreshSuggestions() {
 	if m.streaming || m.multiline {
-		m.suggestions = nil
-		m.suggestIdx = 0
-		m.suggestNav = false
-		m.suggestDraft = ""
+		m.clearSuggestions()
 		return
 	}
 	// Keep the filtered list stable while ↑/↓ browsing a prefilled line.
@@ -650,6 +748,53 @@ func (m *Model) refreshSuggestions() {
 	if m.ready && m.height > 0 {
 		m.layoutViewport()
 	}
+}
+
+func (m *Model) clearSuggestions() {
+	m.suggestions = nil
+	m.suggestIdx = 0
+	m.suggestNav = false
+	m.suggestDraft = ""
+	m.suggestStack = nil
+}
+
+func (m *Model) pushSuggestDrill(from string) {
+	m.suggestStack = append(m.suggestStack, from)
+}
+
+// suggestBack steps out one parameterized suggestion page. Returns true if handled.
+func (m *Model) suggestBack() bool {
+	if len(m.suggestStack) > 0 {
+		prev := m.suggestStack[len(m.suggestStack)-1]
+		m.suggestStack = m.suggestStack[:len(m.suggestStack)-1]
+		m.textarea.SetValue(prev)
+		m.suggestNav = false
+		m.suggestDraft = ""
+		m.syncTextareaHeight()
+		m.refreshSuggestions()
+		m.layoutViewport()
+		return true
+	}
+
+	if len(m.suggestions) == 0 {
+		return false
+	}
+	cur := m.textarea.Value()
+	parent := suggestParentInput(cur)
+	if parent == cur {
+		return false
+	}
+	// Only treat as drill-back when the parent still has slash suggestions.
+	if len(slashSuggestions(parent, m.localModels)) == 0 {
+		return false
+	}
+	m.textarea.SetValue(parent)
+	m.suggestNav = false
+	m.suggestDraft = ""
+	m.syncTextareaHeight()
+	m.refreshSuggestions()
+	m.layoutViewport()
+	return true
 }
 
 // cycleSuggestion moves the highlight and prefills the input.
@@ -813,9 +958,11 @@ func (m *Model) copyCodeBlock(index int) {
 func runStream(ctx context.Context, client *ollama.Client, model string, msgs []ollama.Message, opts ollama.ChatOptions, ch chan<- streamEvent) {
 	defer close(ch)
 	err := client.StreamChat(ctx, model, msgs, opts, func(chunk ollama.Chunk) error {
-		if chunk.Message.Content != "" {
+		thinking := chunk.Message.Thinking
+		content := chunk.Message.Content
+		if thinking != "" || content != "" {
 			select {
-			case ch <- streamEvent{token: chunk.Message.Content}:
+			case ch <- streamEvent{token: content, thinking: thinking}:
 			case <-ctx.Done():
 				return ctx.Err()
 			}
@@ -873,7 +1020,7 @@ func waitStreamEvent(ch <-chan streamEvent) tea.Cmd {
 				TokensPerSec:    ev.tokensPerSec,
 			}
 		}
-		return streamTokenMsg{Content: ev.token}
+		return streamTokenMsg{Content: ev.token, Thinking: ev.thinking}
 	}
 }
 
@@ -916,12 +1063,12 @@ func (m *Model) roleHeader(label string, style lipgloss.Style, tokens int, appro
 }
 
 func (m *Model) horizontalRule() string {
-	w := m.width - 2
+	w := m.width
+	if w <= 0 {
+		w = m.viewport.Width
+	}
 	if w < 8 {
 		w = 40
-	}
-	if w > 80 {
-		w = 80
 	}
 	return ruleStyle.Render(strings.Repeat("─", w))
 }
@@ -973,6 +1120,7 @@ func (m *Model) refreshViewport(force bool) {
 // ApplyToken is used by tests to simulate a stream token without the TUI loop.
 func (m *Model) ApplyToken(content string) {
 	m.streaming = true
+	m.streamPhase = phaseGenerating
 	if m.streamStart.IsZero() {
 		m.streamStart = time.Now()
 	}
@@ -983,6 +1131,8 @@ func (m *Model) ApplyToken(content string) {
 // ApplyDone is used by tests to finalize a stream.
 func (m *Model) ApplyDone() {
 	m.finalizeStream(0)
+	m.streaming = false
+	m.streamPhase = phaseIdle
 }
 
 // ApplyCancel is used by tests to clear streaming state after cancel.
@@ -991,6 +1141,7 @@ func (m *Model) ApplyCancel() {
 		m.finalizeStream(0)
 	}
 	m.streaming = false
+	m.streamPhase = phaseIdle
 	m.streamRaw = ""
 	m.streamCancel = nil
 	m.approxTokens = 0

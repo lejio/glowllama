@@ -2,9 +2,10 @@ package ui
 
 import "github.com/geneni/glowllama/internal/ollama"
 
-// streamTokenMsg is a content delta from the assistant stream.
+// streamTokenMsg is a content or thinking delta from the assistant stream.
 type streamTokenMsg struct {
-	Content string
+	Content  string
+	Thinking string
 }
 
 // streamDoneMsg signals the stream finished successfully.

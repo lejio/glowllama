@@ -30,15 +30,15 @@ const (
 Multiline: type """ then Enter, paste or write, end with """ on its own (or same line).
 Context: header ring shows used/max tokens after each reply (prompt + generation vs num_ctx).`
 	shortcutsText = `Keybindings:
-  Enter         Send prompt or slash command (or newline in """ multiline)
+  Enter         Send / next suggestion page if args needed / newline in """ multiline
   """ … """     Multiline prompt (Ollama-compatible)
   Tab           Accept slash-command suggestion
   ↑ / ↓         Cycle suggestions (prefills input)
-  Enter         Next suggestion page if args needed; otherwise run
+  Esc           Back one suggestion page
   ← / →         Previous / next submitted prompt (when not suggesting)
   Ctrl+J        Insert newline without sending
   Ctrl+C        Cancel generation / quit if idle
-  Esc           Quit (when not generating)
+  Ctrl+D        Quit (when idle)
   PgUp / PgDn   Scroll the transcript`
 )
 

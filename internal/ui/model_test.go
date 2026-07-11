@@ -7,6 +7,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"github.com/geneni/glowllama/internal/ollama"
 	"github.com/geneni/glowllama/internal/render"
@@ -92,12 +93,16 @@ func TestUpdateStreamMessages(t *testing.T) {
 	m := newTestModel(t)
 	m.ready = true
 	m.streaming = true
+	m.streamPhase = phaseThinking
 	m.events = nil
 
 	updated, _ := m.Update(streamTokenMsg{Content: "Hi"})
 	um := updated.(Model)
 	if um.streamRaw != "Hi" {
 		t.Fatalf("streamRaw = %q", um.streamRaw)
+	}
+	if um.streamPhase != phaseGenerating {
+		t.Fatalf("phase = %d", um.streamPhase)
 	}
 
 	um.streamRaw = "Hi"
@@ -107,8 +112,71 @@ func TestUpdateStreamMessages(t *testing.T) {
 	if um.streaming {
 		t.Fatal("expected done to clear streaming")
 	}
+	if um.streamPhase != phaseIdle {
+		t.Fatalf("phase = %d", um.streamPhase)
+	}
 	if len(um.history) != 1 || um.history[0].Content != "Hi" {
 		t.Fatalf("history = %+v", um.history)
+	}
+}
+
+func TestStreamStatusPhases(t *testing.T) {
+	m := newTestModel(t)
+	m.ready = true
+	m.modelLoaded = false
+	m.streaming = true
+	m.streamPhase = phaseLoading
+	m.status = m.streamingStatus()
+	if !strings.Contains(m.status, "loading model") {
+		t.Fatalf("cold status = %q", m.status)
+	}
+
+	updated, _ := m.Update(streamTokenMsg{Thinking: "hmm"})
+	um := updated.(Model)
+	if um.streamPhase != phaseThinking {
+		t.Fatalf("phase after thinking = %d", um.streamPhase)
+	}
+	if um.streamRaw != "" {
+		t.Fatalf("thinking must not append to streamRaw, got %q", um.streamRaw)
+	}
+	if !strings.Contains(um.Status(), "thinking") {
+		t.Fatalf("status = %q", um.Status())
+	}
+
+	// Empty content must not flip to generating.
+	updated, _ = um.Update(streamTokenMsg{Content: ""})
+	um = updated.(Model)
+	if um.streamPhase != phaseThinking {
+		t.Fatalf("empty content flipped phase to %d", um.streamPhase)
+	}
+
+	updated, _ = um.Update(streamTokenMsg{Content: "answer"})
+	um = updated.(Model)
+	if um.streamPhase != phaseGenerating {
+		t.Fatalf("phase after content = %d", um.streamPhase)
+	}
+	if um.streamRaw != "answer" {
+		t.Fatalf("streamRaw = %q", um.streamRaw)
+	}
+	if !strings.Contains(um.Status(), "generating") && !strings.Contains(um.Status(), "tok/s") {
+		t.Fatalf("status = %q", um.Status())
+	}
+}
+
+func TestStartPromptColdLoadsStatus(t *testing.T) {
+	m := newTestModel(t)
+	m.ready = true
+	m.modelLoaded = false
+	m.textarea = textarea.New()
+	// Avoid nil client panic in goroutine: use a client that will error quickly.
+	m.client = ollama.NewClient("http://127.0.0.1:1")
+	updated, _ := m.startPrompt("hi")
+	um := updated.(Model)
+	if um.streamPhase != phaseLoading {
+		t.Fatalf("phase = %d", um.streamPhase)
+	}
+	if !strings.Contains(um.Status(), "loading model") {
+		t.Fatalf("status = %q", um.Status())
 	}
 }
 
@@ -149,6 +217,7 @@ func TestUpdateTokenCountsApprox(t *testing.T) {
 	m := newTestModel(t)
 	m.ready = true
 	m.streaming = true
+	m.streamPhase = phaseGenerating
 	m.streamStart = time.Now().Add(-1 * time.Second)
 	updated, _ := m.Update(streamTokenMsg{Content: "abcd"})
 	um := updated.(Model)
@@ -267,6 +336,13 @@ func TestRoleHeaderIncludesRule(t *testing.T) {
 	}
 	if !strings.Contains(h, "~12 tok") {
 		t.Fatalf("missing token count: %q", h)
+	}
+	if lipgloss.Width(m.horizontalRule()) != 40 {
+		t.Fatalf("rule width = %d, want 40", lipgloss.Width(m.horizontalRule()))
+	}
+	m.width = 120
+	if lipgloss.Width(m.horizontalRule()) != 120 {
+		t.Fatalf("wide rule width = %d, want 120", lipgloss.Width(m.horizontalRule()))
 	}
 }
 

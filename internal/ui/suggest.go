@@ -194,3 +194,26 @@ func suggestionCommand(input string) string {
 	}
 	return strings.ToLower(fields[0])
 }
+
+// suggestParentInput returns the previous drill level for Esc back.
+func suggestParentInput(input string) string {
+	if input == "" {
+		return input
+	}
+	trimmed := strings.TrimRight(input, " ")
+	fields := strings.Fields(trimmed)
+	if len(fields) == 0 {
+		return ""
+	}
+	if strings.HasSuffix(input, " ") {
+		if len(fields) == 1 {
+			// "/show " → "/show" (top-level command match)
+			return fields[0]
+		}
+		return strings.Join(fields[:len(fields)-1], " ") + " "
+	}
+	if len(fields) == 1 {
+		return input
+	}
+	return strings.Join(fields[:len(fields)-1], " ") + " "
+}

@@ -73,7 +73,8 @@ glowllama talks to a **running** Ollama server over HTTP. It does not replace `o
 | Ctrl+J | Insert newline without sending |
 | PgUp / PgDn | Scroll transcript |
 | Ctrl+C | Cancel generation (or quit if idle) |
-| Esc / Ctrl+D | Quit (when idle) |
+| Esc | Back one suggestion page |
+| Ctrl+D | Quit (when idle) |
 
 The input is one line by default. The placeholder points to `/help` for commands.
 
@@ -123,7 +124,7 @@ Mouse capture is disabled so you can drag-select transcript text and use your te
 
 For large code blocks, prefer **`/y`** or **`/y n`** instead of trying to drag-select while scrolling.
 
-Fenced code is drawn as a full-width background panel. While generating, the status line shows a live **tok/s** estimate; after a reply finishes it shows Ollama’s reported rate.
+Fenced code is drawn as a full-width background panel. While a reply is in flight, the status line shows **loading model…**, **thinking…**, or **generating…** (with a live tok/s estimate when verbose). After a reply finishes it shows Ollama’s reported rate.
 
 ### Environment
 

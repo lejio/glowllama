@@ -17,8 +17,9 @@ const defaultHost = "http://localhost:11434"
 
 // Message is a single chat turn in the Ollama /api/chat format.
 type Message struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role     string `json:"role"`
+	Content  string `json:"content"`
+	Thinking string `json:"thinking,omitempty"`
 }
 
 // Chunk is one NDJSON object from a streaming /api/chat response.
