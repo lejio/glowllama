@@ -109,6 +109,7 @@ type Model struct {
 	height  int
 	ready   bool
 	status  string
+	notice  string // ephemeral command feedback above status
 	showErr string
 
 	// True when cfg.Model appears in Ollama GET /api/ps (weights in memory).
@@ -198,16 +199,34 @@ func padInputLine(view string, width int) string {
 	body := strings.TrimRight(view, "\n")
 	lines := strings.Split(body, "\n")
 	for i, line := range lines {
+		// Bubbles' placeholder view often pads with plain spaces after \x1b[0m,
+		// which inflate lipgloss.Width but paint no background. Strip those so
+		// we can re-pad with a styled background.
+		line = stripTrailingUnstyled(line)
 		w := lipgloss.Width(line)
 		if w < width {
-			lines[i] = line + bg.Render(strings.Repeat(" ", width-w))
+			line += bg.Render(strings.Repeat(" ", width-w))
 		}
+		lines[i] = line
 	}
 	out := strings.Join(lines, "\n")
 	if trimNL {
 		out += "\n"
 	}
 	return out
+}
+
+// stripTrailingUnstyled removes trailing spaces and reset sequences that sit
+// outside styled content.
+func stripTrailingUnstyled(s string) string {
+	for {
+		t := strings.TrimRight(s, " \t")
+		if strings.HasSuffix(t, "\x1b[0m") {
+			s = strings.TrimSuffix(t, "\x1b[0m")
+			continue
+		}
+		return t
+	}
 }
 
 // Init implements tea.Model.
@@ -413,6 +432,10 @@ func (m Model) View() string {
 		b.WriteString("\n")
 		b.WriteString(sug)
 	}
+	if m.notice != "" {
+		b.WriteString("\n")
+		b.WriteString(statusStyle.Render(m.notice))
+	}
 	if m.status != "" {
 		b.WriteString("\n")
 		b.WriteString(statusStyle.Render(m.status))
@@ -466,6 +489,7 @@ func (m *Model) applyStreamDelta(msg streamTokenMsg) {
 }
 
 func (m *Model) startPrompt(prompt string) (tea.Model, tea.Cmd) {
+	m.clearNotice()
 	m.showErr = ""
 	m.multiline = false
 	m.textarea.Reset()
@@ -684,6 +708,9 @@ func (m *Model) layoutViewport() {
 	suggestH := m.suggestionLines()
 	footerHeight := inputH + suggestH + 1 // textarea + optional suggestions + status
 	if m.showErr != "" {
+		footerHeight++
+	}
+	if m.notice != "" {
 		footerHeight++
 	}
 	if m.status != "" {
@@ -915,14 +942,14 @@ func (m *Model) copyLastAssistant() {
 		if m.history[i].Role == "assistant" && m.history[i].Content != "" {
 			if err := clipboard.WriteAll(m.history[i].Content); err != nil {
 				m.showErr = "clipboard: " + err.Error()
-				m.status = "copy failed"
+				m.setNotice("copy failed")
 				return
 			}
-			m.status = "copied last reply"
+			m.setNotice("copied last reply")
 			return
 		}
 	}
-	m.status = "nothing to copy"
+	m.setNotice("nothing to copy")
 }
 
 // copyCodeBlock copies a fenced block from the newest assistant message that has fences.
@@ -941,18 +968,18 @@ func (m *Model) copyCodeBlock(index int) {
 			chosen = len(fences)
 		}
 		if chosen < 1 || chosen > len(fences) {
-			m.status = fmt.Sprintf("no code block %d (have %d)", chosen, len(fences))
+			m.setNotice(fmt.Sprintf("no code block %d (have %d)", chosen, len(fences)))
 			return
 		}
 		if err := clipboard.WriteAll(fences[chosen-1].Code); err != nil {
 			m.showErr = "clipboard: " + err.Error()
-			m.status = "copy failed"
+			m.setNotice("copy failed")
 			return
 		}
-		m.status = fmt.Sprintf("copied code block (%d/%d)", chosen, len(fences))
+		m.setNotice(fmt.Sprintf("copied code block (%d/%d)", chosen, len(fences)))
 		return
 	}
-	m.status = "no code block to copy"
+	m.setNotice("no code block to copy")
 }
 
 func runStream(ctx context.Context, client *ollama.Client, model string, msgs []ollama.Message, opts ollama.ChatOptions, ch chan<- streamEvent) {
@@ -1171,6 +1198,26 @@ func (m *Model) Transcript() string { return m.transcript }
 
 // Status returns the current status line text.
 func (m *Model) Status() string { return m.status }
+
+// Notice returns the ephemeral command-feedback line.
+func (m *Model) Notice() string { return m.notice }
+
+func (m *Model) setNotice(s string) {
+	m.notice = s
+	if m.ready && m.height > 0 {
+		m.layoutViewport()
+	}
+}
+
+func (m *Model) clearNotice() {
+	if m.notice == "" {
+		return
+	}
+	m.notice = ""
+	if m.ready && m.height > 0 {
+		m.layoutViewport()
+	}
+}
 
 // CtxUsed returns last reported context tokens used.
 func (m *Model) CtxUsed() int { return m.ctxUsed }

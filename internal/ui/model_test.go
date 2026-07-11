@@ -239,9 +239,9 @@ func TestSlashCopyReply(t *testing.T) {
 	m.textarea.SetValue("/copy")
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	um := updated.(Model)
-	st := um.Status()
-	if st != "copied last reply" && st != "copy failed" && st != "nothing to copy" {
-		t.Fatalf("status = %q", st)
+	nt := um.Notice()
+	if nt != "copied last reply" && nt != "copy failed" && nt != "nothing to copy" {
+		t.Fatalf("notice = %q", nt)
 	}
 	if um.textarea.Value() != "" {
 		t.Fatal("expected textarea cleared")
@@ -258,9 +258,9 @@ func TestSlashCopyCodeBlockIndexed(t *testing.T) {
 	m.textarea.SetValue("/y 1")
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	um := updated.(Model)
-	st := um.Status()
-	if st != "copied code block (1/2)" && st != "copy failed" {
-		t.Fatalf("status = %q", st)
+	nt := um.Notice()
+	if nt != "copied code block (1/2)" && nt != "copy failed" {
+		t.Fatalf("notice = %q", nt)
 	}
 }
 
@@ -274,9 +274,9 @@ func TestSlashCopyCodeBlockLast(t *testing.T) {
 	m.textarea.SetValue("/y")
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	um := updated.(Model)
-	st := um.Status()
-	if st != "copied code block (2/2)" && st != "copy failed" {
-		t.Fatalf("status = %q", st)
+	nt := um.Notice()
+	if nt != "copied code block (2/2)" && nt != "copy failed" {
+		t.Fatalf("notice = %q", nt)
 	}
 }
 
@@ -290,8 +290,8 @@ func TestSlashCopyCodeBlockOutOfRange(t *testing.T) {
 	m.textarea.SetValue("/y 9")
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	um := updated.(Model)
-	if um.Status() != "no code block 9 (have 1)" {
-		t.Fatalf("status = %q", um.Status())
+	if um.Notice() != "no code block 9 (have 1)" {
+		t.Fatalf("notice = %q", um.Notice())
 	}
 }
 
@@ -305,8 +305,8 @@ func TestSlashCopyCodeBlockNone(t *testing.T) {
 	m.textarea.SetValue("/y")
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	um := updated.(Model)
-	if um.Status() != "no code block to copy" {
-		t.Fatalf("status = %q", um.Status())
+	if um.Notice() != "no code block to copy" {
+		t.Fatalf("notice = %q", um.Notice())
 	}
 }
 
@@ -319,8 +319,8 @@ func TestBareCYDoesNotCopy(t *testing.T) {
 	m.textarea = textarea.New()
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
 	um := updated.(Model)
-	if strings.Contains(um.Status(), "copied") {
-		t.Fatalf("bare y should not copy, status = %q", um.Status())
+	if strings.Contains(um.Notice(), "copied") || strings.Contains(um.Status(), "copied") {
+		t.Fatalf("bare y should not copy, notice = %q status = %q", um.Notice(), um.Status())
 	}
 }
 

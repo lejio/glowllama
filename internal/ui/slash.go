@@ -53,6 +53,7 @@ func (m *Model) handleSlash(prompt string) (handled bool, quit bool) {
 	args := fields[1:]
 	m.textarea.Reset()
 	m.showErr = ""
+	m.clearNotice()
 
 	switch cmd {
 	case "/?", "/help":
@@ -88,7 +89,7 @@ func (m *Model) handleSlash(prompt string) (handled bool, quit bool) {
 
 	case "/c", "/copy":
 		if len(args) != 0 {
-			m.status = "usage: /c"
+			m.setNotice("usage: /c")
 			return true, false
 		}
 		m.copyLastAssistant()
@@ -100,12 +101,12 @@ func (m *Model) handleSlash(prompt string) (handled bool, quit bool) {
 			return true, false
 		}
 		if len(args) != 1 {
-			m.status = "usage: /y [n]"
+			m.setNotice("usage: /y [n]")
 			return true, false
 		}
 		n, err := strconv.Atoi(args[0])
 		if err != nil || n < 1 {
-			m.status = "usage: /y [n]"
+			m.setNotice("usage: /y [n]")
 			return true, false
 		}
 		m.copyCodeBlock(n)
@@ -138,7 +139,7 @@ func (m *Model) cmdShow(args []string) {
 	info, err := m.client.Show(ctx, m.cfg.Model)
 	if err != nil {
 		m.showErr = err.Error()
-		m.status = "show failed"
+		m.setNotice("show failed")
 		return
 	}
 	var text string
@@ -164,7 +165,7 @@ func (m *Model) cmdShow(args []string) {
 		return
 	}
 	m.appendShowOutput(text)
-	m.status = fmt.Sprintf("show %s", kind)
+	m.setNotice(fmt.Sprintf("show %s", kind))
 }
 
 func formatShowInfo(info *ollama.ShowResponse) string {
@@ -204,7 +205,7 @@ func (m *Model) cmdLoad(args []string) {
 	info, err := m.client.Show(ctx, name)
 	if err != nil {
 		m.showErr = err.Error()
-		m.status = "load failed"
+		m.setNotice("load failed")
 		return
 	}
 	m.cfg.Model = name
@@ -238,11 +239,11 @@ func (m *Model) cmdSave(args []string) {
 	defer cancel()
 	if err := m.client.CreateModel(ctx, name, m.cfg.Model, m.session.System, msgs); err != nil {
 		m.showErr = err.Error()
-		m.status = "save failed"
+		m.setNotice("save failed")
 		return
 	}
 	m.appendNotice(fmt.Sprintf("Created '%s'", name))
-	m.status = fmt.Sprintf("saved %s", name)
+	m.setNotice(fmt.Sprintf("saved %s", name))
 }
 
 func (m *Model) cmdSet(args []string) {
@@ -268,7 +269,7 @@ func (m *Model) cmdSet(args []string) {
 			}
 		}
 		m.appendNotice(fmt.Sprintf("Set parameter '%s' to '%v'", name, val))
-		m.status = "parameter set"
+		m.setNotice("parameter set")
 
 	case "system":
 		rest := strings.Join(args[1:], " ")
@@ -279,29 +280,29 @@ func (m *Model) cmdSet(args []string) {
 		} else {
 			m.appendNotice("Set system message")
 		}
-		m.status = "system set"
+		m.setNotice("system set")
 
 	case "history":
 		m.session.KeepHistory = true
 		m.appendNotice("History enabled")
-		m.status = "history on"
+		m.setNotice("history on")
 
 	case "nohistory":
 		m.session.KeepHistory = false
 		m.appendNotice("History disabled")
-		m.status = "history off"
+		m.setNotice("history off")
 
 	case "wordwrap":
 		m.session.WordWrap = true
 		m.applyWordWrap()
 		m.appendNotice("Word wrap enabled")
-		m.status = "wordwrap on"
+		m.setNotice("wordwrap on")
 
 	case "nowordwrap":
 		m.session.WordWrap = false
 		m.applyWordWrap()
 		m.appendNotice("Word wrap disabled")
-		m.status = "wordwrap off"
+		m.setNotice("wordwrap off")
 
 	case "format":
 		if len(args) < 2 || !strings.EqualFold(args[1], "json") {
@@ -310,22 +311,24 @@ func (m *Model) cmdSet(args []string) {
 		}
 		m.session.Format = "json"
 		m.appendNotice("Set format to 'json'")
-		m.status = "format json"
+		m.setNotice("format json")
 
 	case "noformat":
 		m.session.Format = ""
 		m.appendNotice("Format disabled")
-		m.status = "format off"
+		m.setNotice("format off")
 
 	case "verbose":
 		m.session.Verbose = true
 		m.appendNotice("Verbose enabled")
 		m.status = m.readyStatus()
+		m.setNotice("verbose on")
 
 	case "quiet":
 		m.session.Verbose = false
 		m.appendNotice("Verbose disabled")
 		m.status = m.readyStatus()
+		m.setNotice("quiet")
 
 	case "think":
 		m.session.ThinkLevel = ""
@@ -338,14 +341,14 @@ func (m *Model) cmdSet(args []string) {
 			m.session.Think = &on
 			m.appendNotice("Thinking enabled")
 		}
-		m.status = "think set"
+		m.setNotice("think set")
 
 	case "nothink":
 		off := false
 		m.session.Think = &off
 		m.session.ThinkLevel = ""
 		m.appendNotice("Thinking disabled")
-		m.status = "think off"
+		m.setNotice("think off")
 
 	default:
 		m.appendNotice(usageSet)

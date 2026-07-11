@@ -125,9 +125,9 @@ func TestSlashYParse(t *testing.T) {
 	if !handled {
 		t.Fatal("expected handled")
 	}
-	st := m.Status()
-	if st != "copied code block (1/1)" && st != "copy failed" {
-		t.Fatalf("status = %q", st)
+	nt := m.Notice()
+	if nt != "copied code block (1/1)" && nt != "copy failed" {
+		t.Fatalf("notice = %q", nt)
 	}
 }
 
@@ -181,5 +181,65 @@ func TestSlashShowInfo(t *testing.T) {
 	m.handleSlash("/show info")
 	if !strings.Contains(m.transcript, "Family") {
 		t.Fatalf("transcript = %q", m.transcript)
+	}
+}
+
+func TestSlashShowKeepsModelStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"system":""}`))
+	}))
+	defer srv.Close()
+
+	m := newTestModel(t)
+	m.ready = true
+	m.textarea = textarea.New()
+	m.client = ollama.NewClient(srv.URL)
+	m.cfg.Model = "qwen3-coder:30b"
+	m.status = m.readyStatus()
+
+	m.handleSlash("/show system")
+	if m.Notice() != "show system" {
+		t.Fatalf("notice = %q", m.Notice())
+	}
+	if !strings.Contains(m.Status(), "model qwen3-coder:30b") {
+		t.Fatalf("status should keep model line, got %q", m.Status())
+	}
+	if strings.Contains(m.Status(), "show system") {
+		t.Fatalf("status should not be overwritten: %q", m.Status())
+	}
+}
+
+func TestNoticeClearedOnNextCommand(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"system":"hi"}`))
+	}))
+	defer srv.Close()
+
+	m := newTestModel(t)
+	m.ready = true
+	m.textarea = textarea.New()
+	m.client = ollama.NewClient(srv.URL)
+	m.status = m.readyStatus()
+
+	m.handleSlash("/show system")
+	if m.Notice() != "show system" {
+		t.Fatalf("notice = %q", m.Notice())
+	}
+	m.handleSlash("/set history")
+	if m.Notice() != "history on" {
+		t.Fatalf("notice replaced = %q", m.Notice())
+	}
+}
+
+func TestNoticeClearedOnStartPrompt(t *testing.T) {
+	m := newTestModel(t)
+	m.ready = true
+	m.textarea = textarea.New()
+	m.client = ollama.NewClient("http://127.0.0.1:1")
+	m.setNotice("show system")
+	updated, _ := m.startPrompt("hello")
+	um := updated.(Model)
+	if um.Notice() != "" {
+		t.Fatalf("notice should clear on chat, got %q", um.Notice())
 	}
 }

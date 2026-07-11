@@ -192,8 +192,8 @@ func TestEnterOnTopicRunsCommand(t *testing.T) {
 	if len(um.suggestions) != 0 {
 		t.Fatalf("expected suggestions cleared, got %+v", um.suggestions)
 	}
-	if um.status != "show info" {
-		t.Fatalf("status = %q", um.status)
+	if um.Notice() != "show info" {
+		t.Fatalf("notice = %q", um.Notice())
 	}
 }
 
