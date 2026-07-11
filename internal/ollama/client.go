@@ -244,6 +244,100 @@ func (c *Client) Ping(ctx context.Context) error {
 	return nil
 }
 
+// ModelTag is one entry from GET /api/tags.
+type ModelTag struct {
+	Name       string `json:"name"`
+	Model      string `json:"model"`
+	Size       int64  `json:"size"`
+	Digest     string `json:"digest"`
+	ModifiedAt string `json:"modified_at"`
+}
+
+// List returns local models via GET /api/tags.
+func (c *Client) List(ctx context.Context) ([]ModelTag, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/api/tags", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("tags request: %w", err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("ollama returned %s: %s", resp.Status, strings.TrimSpace(string(b)))
+	}
+	var out struct {
+		Models []ModelTag `json:"models"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, fmt.Errorf("decode tags: %w", err)
+	}
+	return out.Models, nil
+}
+
+// RunningModel is one entry from GET /api/ps.
+type RunningModel struct {
+	Name      string `json:"name"`
+	Model     string `json:"model"`
+	Size      int64  `json:"size"`
+	SizeVRAM  int64  `json:"size_vram"`
+	ExpiresAt string `json:"expires_at"`
+}
+
+// ListRunning returns loaded models via GET /api/ps.
+func (c *Client) ListRunning(ctx context.Context) ([]RunningModel, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/api/ps", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("ps request: %w", err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("ollama returned %s: %s", resp.Status, strings.TrimSpace(string(b)))
+	}
+	var out struct {
+		Models []RunningModel `json:"models"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, fmt.Errorf("decode ps: %w", err)
+	}
+	return out.Models, nil
+}
+
+// HasModel reports whether name is present in local tags (exact or with :latest implied).
+func (c *Client) HasModel(ctx context.Context, name string) (bool, error) {
+	tags, err := c.List(ctx)
+	if err != nil {
+		return false, err
+	}
+	return ModelNameKnown(name, tags), nil
+}
+
+// ModelNameKnown checks whether name matches a listed tag.
+func ModelNameKnown(name string, tags []ModelTag) bool {
+	if name == "" {
+		return false
+	}
+	for _, t := range tags {
+		if t.Name == name || t.Model == name {
+			return true
+		}
+		// "llama3" matches "llama3:latest"
+		if !strings.Contains(name, ":") {
+			if t.Name == name+":latest" || strings.HasPrefix(t.Name, name+":") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ParseOptionValue converts a parameter string to a JSON-friendly value.
 func ParseOptionValue(s string) any {
 	if s == "true" {

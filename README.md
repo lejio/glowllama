@@ -25,18 +25,41 @@ go build -o glowllama .
 ## Usage
 
 ```bash
-# default model (qwen3-coder:30b or OLLAMA_MODEL)
+# interactive TUI (default model)
 glowllama
-
-# explicit model
 glowllama qwen3-coder:30b
 
-# style + wrap width (Glow-like flags)
-glowllama -s dark -w 100
+# one-shot prompt → Glamour on stdout (uses default / OLLAMA_MODEL)
+glowllama run "create a hello world script in Java"
 
-# custom Ollama host
-glowllama -host http://127.0.0.1:11434 llama3.2
+# one-shot with explicit model
+glowllama run qwen3-coder:30b "explain this error"
+
+# interactive TUI via run (model must be local)
+glowllama run qwen3-coder:30b
+
+# inspect Ollama (HTTP; no shell-out)
+glowllama list
+glowllama show qwen3-coder:30b
+glowllama ps
+
+# style + wrap + host
+glowllama -s dark -w 100 run "say hi"
+glowllama -host http://127.0.0.1:11434 list
 ```
+
+### Commands
+
+| Command | Behavior |
+|---------|----------|
+| *(none)* / `[model]` | Interactive TUI |
+| `run [model] [prompt…]` | One-shot Glamour print, or TUI if no prompt / known model only |
+| `list`, `ls` | Local models (`GET /api/tags`) |
+| `show <model> [topic]` | Model metadata (`info`, `license`, `modelfile`, …) |
+| `ps` | Running models (`GET /api/ps`) |
+| `help` | Command help |
+
+glowllama talks to a **running** Ollama server over HTTP. It does not replace `ollama serve` or shell out to the `ollama` CLI.
 
 ### Keys
 
