@@ -33,4 +33,12 @@ func TestListAndListRunning(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("HasModel: %v %v", err, ok)
 	}
+	loaded, err := c.IsRunning(context.Background(), "x")
+	if err != nil || !loaded {
+		t.Fatalf("IsRunning: %v %v", err, loaded)
+	}
+	loaded, err = c.IsRunning(context.Background(), "missing")
+	if err != nil || loaded {
+		t.Fatalf("IsRunning missing: %v %v", err, loaded)
+	}
 }

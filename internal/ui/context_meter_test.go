@@ -129,10 +129,7 @@ func TestMultilineOpenAndClose(t *testing.T) {
 	}
 }
 
-func TestFooterHint(t *testing.T) {
-	if FooterHint() != "/help to see all the commands" {
-		t.Fatalf("%q", FooterHint())
-	}
+func TestViewHasNoStaticHelpFooter(t *testing.T) {
 	m := newTestModel(t)
 	m.ready = true
 	m.width = 80
@@ -140,11 +137,8 @@ func TestFooterHint(t *testing.T) {
 	m.textarea = textarea.New()
 	m.textarea.SetHeight(1)
 	view := m.View()
-	if !strings.Contains(view, "/help to see all the commands") {
-		t.Fatalf("view missing footer: %q", view)
-	}
-	if strings.Contains(view, "enter send ·") {
-		t.Fatal("old footer still present")
+	if strings.Contains(view, "/help to see all the commands") {
+		t.Fatal("static help footer should be removed")
 	}
 }
 

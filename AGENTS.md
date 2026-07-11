@@ -57,7 +57,7 @@ go run . run "Reply with **bold** only."
 
 - Unit: client (`httptest`, eval stats, show/create/tags/ps), CLI `ParseRunArgs` + one-shot render, UI slash/multiline/context meter.
 - Manual: `run` one-shot prints Glamour; bare `glowllama` opens TUI.
-- UX: single-line input with `"""` multiline; footer is `/help to see all the commands`; header shows context ring (`used/max`); ←/→ recall prompts.
+- UX: single-line input with `"""` multiline; placeholder mentions `/help`; header shows context ring (`used/max`); ←/→ recall prompts; Tab/↑↓ slash suggestions.
 ## Style
 
 - Table-driven tests where cases differ only by input/output.

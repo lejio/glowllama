@@ -19,13 +19,15 @@ import (
 )
 
 var (
-	titleStyle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212"))
-	userStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("39"))
-	asstStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212"))
-	errStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
-	helpStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
-	statusStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
-	ruleStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("238"))
+	titleStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212"))
+	userStyle     = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("39"))
+	asstStyle     = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212"))
+	errStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
+	helpStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
+	statusStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
+	ruleStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("238"))
+	suggestStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
+	suggestActive = lipgloss.NewStyle().Foreground(lipgloss.Color("212")).Bold(true)
 )
 
 // streamEvent is one unit from the Ollama stream goroutine.
@@ -84,11 +86,20 @@ type Model struct {
 	histIdx   int // -1 = editing live draft
 	histDraft string
 
+	suggestions []suggestion
+	suggestIdx  int
+	suggestDraft string // typed prefix while ↑/↓ browsing
+	suggestNav   bool   // true while cycling suggestions
+	localModels []string
+
 	width   int
 	height  int
 	ready   bool
 	status  string
 	showErr string
+
+	// True when cfg.Model appears in Ollama GET /api/ps (weights in memory).
+	modelLoaded bool
 }
 
 // New creates the chat UI model.
@@ -131,9 +142,11 @@ func New(cfg Config) (*Model, error) {
 		spinner:  sp,
 		session:  newSession(),
 		histIdx:  -1,
-		status:   fmt.Sprintf("model %s · ready", cfg.Model),
 	}
 	m.fetchAndRefreshContextMax()
+	m.refreshLocalModels()
+	m.refreshModelLoaded()
+	m.status = m.readyStatus()
 	return m, nil
 }
 
@@ -150,6 +163,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
+		m.refreshSuggestions()
 		m.layoutViewport()
 		m.textarea.SetWidth(msg.Width - 2)
 		_ = m.renderer.SetWidth(m.cfg.Style, m.renderWidth())
@@ -171,15 +185,50 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case tea.KeyCtrlJ:
 			m.textarea.InsertString("\n")
 			m.syncTextareaHeight()
+			m.refreshSuggestions()
 			return m, nil
+		case tea.KeyUp:
+			if !m.streaming && len(m.suggestions) > 0 {
+				m.cycleSuggestion(-1)
+				return m, nil
+			}
+		case tea.KeyDown:
+			if !m.streaming && len(m.suggestions) > 0 {
+				m.cycleSuggestion(1)
+				return m, nil
+			}
+		case tea.KeyTab:
+			if !m.streaming && len(m.suggestions) > 0 {
+				idx := m.suggestIdx
+				if idx < 0 || idx >= len(m.suggestions) {
+					idx = 0
+				}
+				draft := m.suggestDraft
+				if !m.suggestNav || draft == "" {
+					draft = m.textarea.Value()
+				}
+				m.textarea.SetValue(applySuggestion(draft, m.suggestions[idx]))
+				m.suggestNav = false
+				m.suggestDraft = ""
+				m.syncTextareaHeight()
+				m.refreshSuggestions()
+				m.layoutViewport()
+				return m, nil
+			}
 		case tea.KeyLeft:
-			if !m.streaming {
+			if !m.streaming && len(m.suggestions) == 0 {
 				m.recallInput(-1)
 				return m, nil
 			}
+			if len(m.suggestions) > 0 {
+				return m, nil
+			}
 		case tea.KeyRight:
-			if !m.streaming {
+			if !m.streaming && len(m.suggestions) == 0 {
 				m.recallInput(1)
+				return m, nil
+			}
+			if len(m.suggestions) > 0 {
 				return m, nil
 			}
 		case tea.KeyEnter:
@@ -215,6 +264,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.PromptEvalCount > 0 || msg.EvalCount > 0 {
 			m.ctxUsed = msg.PromptEvalCount + msg.EvalCount
 		}
+		// A completed turn means the model was resident for the request.
+		m.modelLoaded = true
+		m.refreshModelLoaded()
 		m.status = m.readyStatus()
 		m.approxTokens = 0
 		m.refreshViewport(true)
@@ -228,7 +280,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.streamCancel = nil
 		m.events = nil
 		m.approxTokens = 0
-		m.status = "canceled · ready"
+		m.refreshModelLoaded()
+		m.status = "canceled · " + m.loadStateLabel()
 		m.refreshViewport(true)
 
 	case streamErrMsg:
@@ -242,15 +295,22 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			m.streamRaw = ""
 		}
-		m.status = "error · ready"
+		m.refreshModelLoaded()
+		m.status = "error · " + m.loadStateLabel()
 		m.refreshViewport(true)
 	}
 
 	if !m.streaming {
 		var cmd tea.Cmd
+		before := m.textarea.Value()
 		m.textarea, cmd = m.textarea.Update(msg)
 		cmds = append(cmds, cmd)
 		m.syncTextareaHeight()
+		if m.textarea.Value() != before {
+			m.suggestNav = false
+			m.suggestDraft = ""
+		}
+		m.refreshSuggestions()
 	}
 
 	var cmd tea.Cmd
@@ -277,8 +337,10 @@ func (m Model) View() string {
 		b.WriteString(errStyle.Render("error: "+m.showErr) + "\n")
 	}
 	b.WriteString(m.textarea.View())
-	b.WriteString("\n")
-	b.WriteString(helpStyle.Render("/help to see all the commands"))
+	if sug := m.suggestionsView(); sug != "" {
+		b.WriteString("\n")
+		b.WriteString(sug)
+	}
 	if m.status != "" {
 		b.WriteString("\n")
 		b.WriteString(statusStyle.Render(m.status))
@@ -346,7 +408,15 @@ func (m *Model) startPrompt(prompt string) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) handleEnter() (tea.Model, tea.Cmd) {
+	if !m.multiline && m.acceptSuggestionOnEnter() {
+		return *m, nil
+	}
+
 	raw := m.textarea.Value()
+	m.suggestions = nil
+	m.suggestIdx = 0
+	m.suggestNav = false
+	m.suggestDraft = ""
 
 	if m.multiline {
 		if before, ok := strings.CutSuffix(raw, `"""`); ok {
@@ -388,6 +458,61 @@ func (m *Model) handleEnter() (tea.Model, tea.Cmd) {
 		return *m, nil
 	}
 	return m.dispatchPrompt(trimmed)
+}
+
+// acceptSuggestionOnEnter drills into the next suggestion page for parameterized
+// commands, or accepts free-form arg placeholders without running. Returns true
+// when Enter should not execute the line yet.
+func (m *Model) acceptSuggestionOnEnter() bool {
+	if len(m.suggestions) == 0 {
+		return false
+	}
+	idx := m.suggestIdx
+	if idx < 0 || idx >= len(m.suggestions) {
+		idx = 0
+	}
+	s := m.suggestions[idx]
+
+	draft := m.textarea.Value()
+	if m.suggestNav && m.suggestDraft != "" {
+		draft = m.suggestDraft
+	}
+	next := applySuggestion(draft, s)
+	more := slashSuggestions(next, m.localModels)
+
+	if len(more) > 0 {
+		cmd := suggestionCommand(next)
+		// Drill when the user is cycling, or the command requires args.
+		// Optional-arg commands (e.g. /help) still run on Enter if not navigating.
+		if m.suggestNav || suggestRequiresArgs[cmd] {
+			m.textarea.SetValue(next)
+			m.suggestNav = false
+			m.suggestDraft = ""
+			m.syncTextareaHeight()
+			m.refreshSuggestions()
+			m.layoutViewport()
+			return true
+		}
+		return false
+	}
+
+	if suggestionIncomplete(s) {
+		// Placeholders remain (e.g. /save [name], /set parameter …) — don't run.
+		m.textarea.SetValue(next)
+		m.suggestNav = false
+		m.suggestDraft = ""
+		m.suggestions = nil
+		m.suggestIdx = 0
+		m.syncTextareaHeight()
+		m.layoutViewport()
+		return true
+	}
+
+	// Leaf suggestion: commit it into the input, then let handleEnter run it.
+	m.textarea.SetValue(next)
+	m.suggestNav = false
+	m.suggestDraft = ""
+	return false
 }
 
 func (m *Model) dispatchPrompt(prompt string) (tea.Model, tea.Cmd) {
@@ -455,8 +580,12 @@ func (m *Model) layoutViewport() {
 	if inputH < 1 {
 		inputH = 1
 	}
-	footerHeight := inputH + 3 // textarea + help + status
+	suggestH := m.suggestionLines()
+	footerHeight := inputH + suggestH + 1 // textarea + optional suggestions + status
 	if m.showErr != "" {
+		footerHeight++
+	}
+	if m.status != "" {
 		footerHeight++
 	}
 	viewportHeight := m.height - headerHeight - footerHeight
@@ -490,6 +619,133 @@ func (m *Model) syncTextareaHeight() {
 			m.layoutViewport()
 		}
 	}
+}
+
+func (m *Model) refreshSuggestions() {
+	if m.streaming || m.multiline {
+		m.suggestions = nil
+		m.suggestIdx = 0
+		m.suggestNav = false
+		m.suggestDraft = ""
+		return
+	}
+	// Keep the filtered list stable while ↑/↓ browsing a prefilled line.
+	if m.suggestNav && len(m.suggestions) > 0 {
+		return
+	}
+	prev := ""
+	if len(m.suggestions) > 0 && m.suggestIdx >= 0 && m.suggestIdx < len(m.suggestions) {
+		prev = m.suggestions[m.suggestIdx].Completion
+	}
+	m.suggestions = slashSuggestions(m.textarea.Value(), m.localModels)
+	m.suggestIdx = 0
+	if prev != "" {
+		for i, s := range m.suggestions {
+			if s.Completion == prev {
+				m.suggestIdx = i
+				break
+			}
+		}
+	}
+	if m.ready && m.height > 0 {
+		m.layoutViewport()
+	}
+}
+
+// cycleSuggestion moves the highlight and prefills the input.
+func (m *Model) cycleSuggestion(delta int) {
+	n := len(m.suggestions)
+	if n == 0 {
+		return
+	}
+	if !m.suggestNav {
+		m.suggestDraft = m.textarea.Value()
+		m.suggestNav = true
+		if delta < 0 {
+			m.suggestIdx = n - 1
+		}
+		// delta > 0 on first press: keep idx 0 and prefill it
+	} else {
+		m.suggestIdx += delta
+		if m.suggestIdx < 0 {
+			m.suggestIdx = n - 1
+		} else if m.suggestIdx >= n {
+			m.suggestIdx = 0
+		}
+	}
+	m.textarea.SetValue(applySuggestion(m.suggestDraft, m.suggestions[m.suggestIdx]))
+	m.syncTextareaHeight()
+}
+
+func (m *Model) suggestionLines() int {
+	n := len(m.suggestions)
+	if n == 0 {
+		return 0
+	}
+	if n > maxSuggestVisible {
+		return maxSuggestVisible
+	}
+	return n
+}
+
+func (m *Model) suggestionsView() string {
+	n := m.suggestionLines()
+	if n == 0 {
+		return ""
+	}
+	start := 0
+	if m.suggestIdx >= maxSuggestVisible {
+		start = m.suggestIdx - maxSuggestVisible + 1
+	}
+	end := start + n
+	if end > len(m.suggestions) {
+		end = len(m.suggestions)
+		start = end - n
+		if start < 0 {
+			start = 0
+		}
+	}
+	var b strings.Builder
+	for i := start; i < end; i++ {
+		s := m.suggestions[i]
+		disp := s.Display
+		if disp == "" {
+			disp = s.Completion
+		}
+		line := fmt.Sprintf("%-28s %s", disp, s.Label)
+		if i == m.suggestIdx {
+			b.WriteString(suggestActive.Render("› "+line))
+		} else {
+			b.WriteString(suggestStyle.Render("  "+line))
+		}
+		if i < end-1 {
+			b.WriteByte('\n')
+		}
+	}
+	return b.String()
+}
+
+func (m *Model) refreshLocalModels() {
+	if m.client == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	tags, err := m.client.List(ctx)
+	if err != nil {
+		return
+	}
+	names := make([]string, 0, len(tags))
+	for _, t := range tags {
+		name := t.Name
+		if name == "" {
+			name = t.Model
+		}
+		if name != "" {
+			names = append(names, name)
+		}
+	}
+	m.localModels = names
 }
 
 func (m *Model) messagesForChat() []ollama.Message {
@@ -774,5 +1030,3 @@ func (m *Model) CtxMax() int { return m.ctxMax }
 // Multiline reports whether """ multiline input mode is active.
 func (m *Model) Multiline() bool { return m.multiline }
 
-// FooterHint returns the condensed help footer text.
-func FooterHint() string { return "/help to see all the commands" }

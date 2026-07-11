@@ -133,10 +133,16 @@ func TestSlashYParse(t *testing.T) {
 
 func TestSlashLoad(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/show" {
+		switch r.URL.Path {
+		case "/api/show":
+			_, _ = w.Write([]byte(`{"details":{"family":"test"}}`))
+		case "/api/tags":
+			_, _ = w.Write([]byte(`{"models":[{"name":"new-model"}]}`))
+		case "/api/ps":
+			_, _ = w.Write([]byte(`{"models":[]}`))
+		default:
 			t.Errorf("path = %s", r.URL.Path)
 		}
-		_, _ = w.Write([]byte(`{"details":{"family":"test"}}`))
 	}))
 	defer srv.Close()
 

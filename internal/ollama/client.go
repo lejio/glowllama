@@ -319,20 +319,49 @@ func (c *Client) HasModel(ctx context.Context, name string) (bool, error) {
 	return ModelNameKnown(name, tags), nil
 }
 
+// IsRunning reports whether name is currently loaded (GET /api/ps).
+func (c *Client) IsRunning(ctx context.Context, name string) (bool, error) {
+	running, err := c.ListRunning(ctx)
+	if err != nil {
+		return false, err
+	}
+	return ModelRunningKnown(name, running), nil
+}
+
 // ModelNameKnown checks whether name matches a listed tag.
 func ModelNameKnown(name string, tags []ModelTag) bool {
 	if name == "" {
 		return false
 	}
 	for _, t := range tags {
-		if t.Name == name || t.Model == name {
+		if modelNamesMatch(name, t.Name, t.Model) {
 			return true
 		}
-		// "llama3" matches "llama3:latest"
-		if !strings.Contains(name, ":") {
-			if t.Name == name+":latest" || strings.HasPrefix(t.Name, name+":") {
-				return true
-			}
+	}
+	return false
+}
+
+// ModelRunningKnown checks whether name matches a loaded model from /api/ps.
+func ModelRunningKnown(name string, running []RunningModel) bool {
+	if name == "" {
+		return false
+	}
+	for _, r := range running {
+		if modelNamesMatch(name, r.Name, r.Model) {
+			return true
+		}
+	}
+	return false
+}
+
+func modelNamesMatch(want, name, model string) bool {
+	if name == want || model == want {
+		return true
+	}
+	// "llama3" matches "llama3:latest"
+	if !strings.Contains(want, ":") {
+		if name == want+":latest" || strings.HasPrefix(name, want+":") {
+			return true
 		}
 	}
 	return false

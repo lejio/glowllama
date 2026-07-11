@@ -32,7 +32,10 @@ Context: header ring shows used/max tokens after each reply (prompt + generation
 	shortcutsText = `Keybindings:
   Enter         Send prompt or slash command (or newline in """ multiline)
   """ … """     Multiline prompt (Ollama-compatible)
-  ← / →         Previous / next submitted prompt or command
+  Tab           Accept slash-command suggestion
+  ↑ / ↓         Cycle suggestions (prefills input)
+  Enter         Next suggestion page if args needed; otherwise run
+  ← / →         Previous / next submitted prompt (when not suggesting)
   Ctrl+J        Insert newline without sending
   Ctrl+C        Cancel generation / quit if idle
   Esc           Quit (when not generating)
@@ -212,8 +215,10 @@ func (m *Model) cmdLoad(args []string) {
 		m.history = []ollama.Message{{Role: "system", Content: m.session.System}}
 	}
 	m.refreshContextMax(info)
+	m.refreshLocalModels()
+	m.refreshModelLoaded()
 	m.appendNotice(fmt.Sprintf("Loaded %s", name))
-	m.status = fmt.Sprintf("model %s · ready", name)
+	m.status = m.readyStatus()
 }
 
 func (m *Model) cmdSave(args []string) {
@@ -381,11 +386,31 @@ func (m *Model) renderWidth() int {
 }
 
 func (m *Model) readyStatus() string {
-	base := fmt.Sprintf("model %s · ready", m.cfg.Model)
+	base := fmt.Sprintf("model %s · %s", m.cfg.Model, m.loadStateLabel())
 	if m.session.Verbose && m.lastToksPerSec > 0 {
 		return fmt.Sprintf("%s · %.1f tok/s", base, m.lastToksPerSec)
 	}
 	return base
+}
+
+func (m *Model) loadStateLabel() string {
+	if m.modelLoaded {
+		return "ready"
+	}
+	return "not loaded"
+}
+
+func (m *Model) refreshModelLoaded() {
+	if m.client == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ok, err := m.client.IsRunning(ctx, m.cfg.Model)
+	if err != nil {
+		return
+	}
+	m.modelLoaded = ok
 }
 
 func (m *Model) appendNotice(text string) {

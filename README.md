@@ -65,15 +65,17 @@ glowllama talks to a **running** Ollama server over HTTP. It does not replace `o
 
 | Key | Action |
 |-----|--------|
-| Enter | Send prompt or slash command; in `"""` multiline, newline (or submit when closing `"""`) |
+| Enter | Send prompt or slash command; with suggestions, open the next arg page when needed; in `"""` multiline, newline (or submit when closing `"""`) |
 | `"""` … `"""` | Multiline prompt (start with `"""`, end with `"""`) |
-| ← / → | Previous / next submitted prompt or command |
+| Tab | Accept slash-command suggestion |
+| ↑ / ↓ | Cycle slash suggestions (prefills the input) |
+| ← / → | Previous / next submitted prompt (when suggestions are not open) |
 | Ctrl+J | Insert newline without sending |
 | PgUp / PgDn | Scroll transcript |
 | Ctrl+C | Cancel generation (or quit if idle) |
 | Esc / Ctrl+D | Quit (when idle) |
 
-The input is one line by default. The footer is just **`/help to see all the commands`**.
+The input is one line by default. The placeholder points to `/help` for commands.
 
 ### Context meter
 
