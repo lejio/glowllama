@@ -25,37 +25,74 @@ go build -o glowllama .
 ## Usage
 
 ```bash
-# default model (qwen3-coder:30b or OLLAMA_MODEL)
+# interactive TUI (default model)
 glowllama
-
-# explicit model
 glowllama qwen3-coder:30b
 
-# style + wrap width (Glow-like flags)
-glowllama -s dark -w 100
+# one-shot prompt → Glamour on stdout (uses default / OLLAMA_MODEL)
+glowllama run "create a hello world script in Java"
 
-# custom Ollama host
-glowllama -host http://127.0.0.1:11434 llama3.2
+# one-shot with explicit model
+glowllama run qwen3-coder:30b "explain this error"
+
+# interactive TUI via run (model must be local)
+glowllama run qwen3-coder:30b
+
+# inspect Ollama (HTTP; no shell-out)
+glowllama list
+glowllama show qwen3-coder:30b
+glowllama ps
+
+# style + wrap + host
+glowllama -s dark -w 100 run "say hi"
+glowllama -host http://127.0.0.1:11434 list
 ```
+
+### Commands
+
+| Command | Behavior |
+|---------|----------|
+| *(none)* / `[model]` | Interactive TUI |
+| `run [model] [prompt…]` | One-shot Glamour print, or TUI if no prompt / known model only |
+| `list`, `ls` | Local models (`GET /api/tags`) |
+| `show <model> [topic]` | Model metadata (`info`, `license`, `modelfile`, …) |
+| `ps` | Running models (`GET /api/ps`) |
+| `help` | Command help |
+
+glowllama talks to a **running** Ollama server over HTTP. It does not replace `ollama serve` or shell out to the `ollama` CLI.
 
 ### Keys
 
 | Key | Action |
 |-----|--------|
-| Enter | Send prompt or run a slash command |
-| Ctrl+J | Newline |
+| Enter | Send prompt or slash command; with suggestions, open the next arg page when needed; in `"""` multiline, newline (or submit when closing `"""`) |
+| `"""` … `"""` | Multiline prompt (start with `"""`, end with `"""`) |
+| Tab | Accept slash-command suggestion |
+| ↑ / ↓ | Cycle slash suggestions (prefills the input) |
+| ← / → | Previous / next submitted prompt (when suggestions are not open) |
+| Ctrl+J | Insert newline without sending |
 | PgUp / PgDn | Scroll transcript |
 | Ctrl+C | Cancel generation (or quit if idle) |
-| Esc / Ctrl+D | Quit (when idle) |
+| Esc | Back one suggestion page |
+| Ctrl+D | Quit (when idle) |
+
+The input is one line by default. The placeholder points to `/help` for commands.
+
+### Context meter
+
+After each reply, the header shows a Unicode ring and `used/max` tokens:
+
+- **used** = Ollama `prompt_eval_count + eval_count` from the last turn
+- **max** = effective `num_ctx` (session `/set parameter num_ctx`, else Modelfile parameters from `/api/show`, else model `*.context_length`)
 
 ### Slash commands
 
-Ollama-compatible session commands (handled locally — never sent as chat text):
+Type `/help` in the TUI for the full list. Ollama-compatible session commands (handled locally — never sent as chat text):
 
 | Command | Action |
 |---------|--------|
-| `/?`, `/help` | Show command list |
-| `/? shortcuts` | Show glowllama keybindings |
+| `/help`, `/?` | Show command list |
+| `/help shortcuts` | Show keybindings |
 | `/clear` | Clear chat history and transcript (keeps system message) |
 | `/show <topic>` | Show model metadata (`info`, `license`, `modelfile`, `parameters`, `system`, `template`) |
 | `/load <model>` | Switch model and clear chat |
@@ -87,7 +124,7 @@ Mouse capture is disabled so you can drag-select transcript text and use your te
 
 For large code blocks, prefer **`/y`** or **`/y n`** instead of trying to drag-select while scrolling.
 
-Fenced code is drawn as a full-width background panel. While generating, the status line shows a live **tok/s** estimate; after a reply finishes it shows Ollama’s reported rate.
+Fenced code is drawn as a full-width background panel. While a reply is in flight, the status line shows **loading model…**, **thinking…**, or **generating…** (with a live tok/s estimate when verbose). After a reply finishes it shows Ollama’s reported rate.
 
 ### Environment
 

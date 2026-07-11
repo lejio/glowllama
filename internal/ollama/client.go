@@ -17,8 +17,9 @@ const defaultHost = "http://localhost:11434"
 
 // Message is a single chat turn in the Ollama /api/chat format.
 type Message struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role     string `json:"role"`
+	Content  string `json:"content"`
+	Thinking string `json:"thinking,omitempty"`
 }
 
 // Chunk is one NDJSON object from a streaming /api/chat response.
@@ -28,8 +29,9 @@ type Chunk struct {
 	Done    bool    `json:"done"`
 	Error   string  `json:"error,omitempty"`
 
-	EvalCount    int   `json:"eval_count,omitempty"`
-	EvalDuration int64 `json:"eval_duration,omitempty"`
+	PromptEvalCount int   `json:"prompt_eval_count,omitempty"`
+	EvalCount       int   `json:"eval_count,omitempty"`
+	EvalDuration    int64 `json:"eval_duration,omitempty"`
 }
 
 // TokensPerSecond returns Ollama's reported generation rate, or 0 if unavailable.
@@ -119,7 +121,7 @@ func (c *Client) StreamChat(ctx context.Context, model string, messages []Messag
 	if err != nil {
 		return fmt.Errorf("chat request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -175,7 +177,7 @@ func (c *Client) Show(ctx context.Context, model string) (*ShowResponse, error) 
 	if err != nil {
 		return nil, fmt.Errorf("show request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("ollama returned %s: %s", resp.Status, strings.TrimSpace(string(b)))
@@ -216,7 +218,7 @@ func (c *Client) CreateModel(ctx context.Context, name, from, system string, mes
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("ollama returned %s: %s", resp.Status, strings.TrimSpace(string(b)))
@@ -236,11 +238,134 @@ func (c *Client) Ping(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("cannot reach ollama at %s: %w", c.BaseURL, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("ollama at %s returned %s", c.BaseURL, resp.Status)
 	}
 	return nil
+}
+
+// ModelTag is one entry from GET /api/tags.
+type ModelTag struct {
+	Name       string `json:"name"`
+	Model      string `json:"model"`
+	Size       int64  `json:"size"`
+	Digest     string `json:"digest"`
+	ModifiedAt string `json:"modified_at"`
+}
+
+// List returns local models via GET /api/tags.
+func (c *Client) List(ctx context.Context) ([]ModelTag, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/api/tags", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("tags request: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("ollama returned %s: %s", resp.Status, strings.TrimSpace(string(b)))
+	}
+	var out struct {
+		Models []ModelTag `json:"models"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, fmt.Errorf("decode tags: %w", err)
+	}
+	return out.Models, nil
+}
+
+// RunningModel is one entry from GET /api/ps.
+type RunningModel struct {
+	Name      string `json:"name"`
+	Model     string `json:"model"`
+	Size      int64  `json:"size"`
+	SizeVRAM  int64  `json:"size_vram"`
+	ExpiresAt string `json:"expires_at"`
+}
+
+// ListRunning returns loaded models via GET /api/ps.
+func (c *Client) ListRunning(ctx context.Context) ([]RunningModel, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/api/ps", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("ps request: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("ollama returned %s: %s", resp.Status, strings.TrimSpace(string(b)))
+	}
+	var out struct {
+		Models []RunningModel `json:"models"`
+	}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, fmt.Errorf("decode ps: %w", err)
+	}
+	return out.Models, nil
+}
+
+// HasModel reports whether name is present in local tags (exact or with :latest implied).
+func (c *Client) HasModel(ctx context.Context, name string) (bool, error) {
+	tags, err := c.List(ctx)
+	if err != nil {
+		return false, err
+	}
+	return ModelNameKnown(name, tags), nil
+}
+
+// IsRunning reports whether name is currently loaded (GET /api/ps).
+func (c *Client) IsRunning(ctx context.Context, name string) (bool, error) {
+	running, err := c.ListRunning(ctx)
+	if err != nil {
+		return false, err
+	}
+	return ModelRunningKnown(name, running), nil
+}
+
+// ModelNameKnown checks whether name matches a listed tag.
+func ModelNameKnown(name string, tags []ModelTag) bool {
+	if name == "" {
+		return false
+	}
+	for _, t := range tags {
+		if modelNamesMatch(name, t.Name, t.Model) {
+			return true
+		}
+	}
+	return false
+}
+
+// ModelRunningKnown checks whether name matches a loaded model from /api/ps.
+func ModelRunningKnown(name string, running []RunningModel) bool {
+	if name == "" {
+		return false
+	}
+	for _, r := range running {
+		if modelNamesMatch(name, r.Name, r.Model) {
+			return true
+		}
+	}
+	return false
+}
+
+func modelNamesMatch(want, name, model string) bool {
+	if name == want || model == want {
+		return true
+	}
+	// "llama3" matches "llama3:latest"
+	if !strings.Contains(want, ":") {
+		if name == want+":latest" || strings.HasPrefix(name, want+":") {
+			return true
+		}
+	}
+	return false
 }
 
 // ParseOptionValue converts a parameter string to a JSON-friendly value.

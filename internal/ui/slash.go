@@ -15,22 +15,30 @@ const (
 	usageShow      = "Available Commands:\n  /show info\n  /show license\n  /show modelfile\n  /show parameters\n  /show system\n  /show template"
 	usageSet       = "Available Commands:\n  /set parameter ...\n  /set system <string>\n  /set history\n  /set nohistory\n  /set wordwrap\n  /set nowordwrap\n  /set format json\n  /set noformat\n  /set verbose\n  /set quiet\n  /set think [level]\n  /set nothink"
 	usageParameter = "Available Commands:\n  /set parameter <name> <value>"
-	helpText       = `Available Commands:
-  /?            Show this help message
-  /? shortcuts  Show keybindings
-  /clear        Clear session context
-  /show         Show model information
-  /load <model> Load a model
-  /save <name>  Save the current session to a new model
-  /set          Set session options
-  /bye          Exit
-  /c, /copy     Copy last assistant reply
-  /y [n]        Copy last or nth code fence`
+	helpText = `Available Commands:
+  /help, /?           Show this help message
+  /help shortcuts     Show keybindings
+  /clear              Clear session context (keeps system message)
+  /show <topic>       Show model info (info, license, modelfile, parameters, system, template)
+  /load <model>       Switch model and clear chat
+  /save <name>        Create a derived Ollama model from this session
+  /set …              Session options (parameter, system, history, format, think, …)
+  /bye, /exit, /quit  Exit
+  /c, /copy           Copy last assistant reply
+  /y [n]              Copy last or nth code fence
+
+Multiline: type """ then Enter, paste or write, end with """ on its own (or same line).
+Context: header ring shows used/max tokens after each reply (prompt + generation vs num_ctx).`
 	shortcutsText = `Keybindings:
-  Enter         Send prompt or slash command
-  Ctrl+J        Newline in the prompt
+  Enter         Send / next suggestion page if args needed / newline in """ multiline
+  """ … """     Multiline prompt (Ollama-compatible)
+  Tab           Accept slash-command suggestion
+  ↑ / ↓         Cycle suggestions (prefills input)
+  Esc           Back one suggestion page
+  ← / →         Previous / next submitted prompt (when not suggesting)
+  Ctrl+J        Insert newline without sending
   Ctrl+C        Cancel generation / quit if idle
-  Esc           Quit (when not generating)
+  Ctrl+D        Quit (when idle)
   PgUp / PgDn   Scroll the transcript`
 )
 
@@ -45,6 +53,7 @@ func (m *Model) handleSlash(prompt string) (handled bool, quit bool) {
 	args := fields[1:]
 	m.textarea.Reset()
 	m.showErr = ""
+	m.clearNotice()
 
 	switch cmd {
 	case "/?", "/help":
@@ -80,7 +89,7 @@ func (m *Model) handleSlash(prompt string) (handled bool, quit bool) {
 
 	case "/c", "/copy":
 		if len(args) != 0 {
-			m.status = "usage: /c"
+			m.setNotice("usage: /c")
 			return true, false
 		}
 		m.copyLastAssistant()
@@ -92,19 +101,19 @@ func (m *Model) handleSlash(prompt string) (handled bool, quit bool) {
 			return true, false
 		}
 		if len(args) != 1 {
-			m.status = "usage: /y [n]"
+			m.setNotice("usage: /y [n]")
 			return true, false
 		}
 		n, err := strconv.Atoi(args[0])
 		if err != nil || n < 1 {
-			m.status = "usage: /y [n]"
+			m.setNotice("usage: /y [n]")
 			return true, false
 		}
 		m.copyCodeBlock(n)
 		return true, false
 
 	default:
-		m.appendNotice(fmt.Sprintf("Unknown command '%s'. Type /? for help", cmd))
+		m.appendNotice(fmt.Sprintf("Unknown command '%s'. Type /help for help", cmd))
 		return true, false
 	}
 }
@@ -112,6 +121,7 @@ func (m *Model) handleSlash(prompt string) (handled bool, quit bool) {
 func (m *Model) clearSession() {
 	m.history = nil
 	m.transcript = ""
+	m.ctxUsed = 0
 	if m.session.System != "" {
 		m.history = []ollama.Message{{Role: "system", Content: m.session.System}}
 	}
@@ -129,7 +139,7 @@ func (m *Model) cmdShow(args []string) {
 	info, err := m.client.Show(ctx, m.cfg.Model)
 	if err != nil {
 		m.showErr = err.Error()
-		m.status = "show failed"
+		m.setNotice("show failed")
 		return
 	}
 	var text string
@@ -155,7 +165,7 @@ func (m *Model) cmdShow(args []string) {
 		return
 	}
 	m.appendShowOutput(text)
-	m.status = fmt.Sprintf("show %s", kind)
+	m.setNotice(fmt.Sprintf("show %s", kind))
 }
 
 func formatShowInfo(info *ollama.ShowResponse) string {
@@ -192,19 +202,24 @@ func (m *Model) cmdLoad(args []string) {
 	name := args[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if _, err := m.client.Show(ctx, name); err != nil {
+	info, err := m.client.Show(ctx, name)
+	if err != nil {
 		m.showErr = err.Error()
-		m.status = "load failed"
+		m.setNotice("load failed")
 		return
 	}
 	m.cfg.Model = name
 	m.history = nil
 	m.transcript = ""
+	m.ctxUsed = 0
 	if m.session.System != "" {
 		m.history = []ollama.Message{{Role: "system", Content: m.session.System}}
 	}
+	m.refreshContextMax(info)
+	m.refreshLocalModels()
+	m.refreshModelLoaded()
 	m.appendNotice(fmt.Sprintf("Loaded %s", name))
-	m.status = fmt.Sprintf("model %s · ready", name)
+	m.status = m.readyStatus()
 }
 
 func (m *Model) cmdSave(args []string) {
@@ -224,11 +239,11 @@ func (m *Model) cmdSave(args []string) {
 	defer cancel()
 	if err := m.client.CreateModel(ctx, name, m.cfg.Model, m.session.System, msgs); err != nil {
 		m.showErr = err.Error()
-		m.status = "save failed"
+		m.setNotice("save failed")
 		return
 	}
 	m.appendNotice(fmt.Sprintf("Created '%s'", name))
-	m.status = fmt.Sprintf("saved %s", name)
+	m.setNotice(fmt.Sprintf("saved %s", name))
 }
 
 func (m *Model) cmdSet(args []string) {
@@ -248,8 +263,13 @@ func (m *Model) cmdSet(args []string) {
 			m.session.Options = map[string]any{}
 		}
 		m.session.Options[name] = val
+		if name == "num_ctx" {
+			if n := numCtxFromOptions(m.session.Options); n > 0 {
+				m.ctxMax = n
+			}
+		}
 		m.appendNotice(fmt.Sprintf("Set parameter '%s' to '%v'", name, val))
-		m.status = "parameter set"
+		m.setNotice("parameter set")
 
 	case "system":
 		rest := strings.Join(args[1:], " ")
@@ -260,29 +280,29 @@ func (m *Model) cmdSet(args []string) {
 		} else {
 			m.appendNotice("Set system message")
 		}
-		m.status = "system set"
+		m.setNotice("system set")
 
 	case "history":
 		m.session.KeepHistory = true
 		m.appendNotice("History enabled")
-		m.status = "history on"
+		m.setNotice("history on")
 
 	case "nohistory":
 		m.session.KeepHistory = false
 		m.appendNotice("History disabled")
-		m.status = "history off"
+		m.setNotice("history off")
 
 	case "wordwrap":
 		m.session.WordWrap = true
 		m.applyWordWrap()
 		m.appendNotice("Word wrap enabled")
-		m.status = "wordwrap on"
+		m.setNotice("wordwrap on")
 
 	case "nowordwrap":
 		m.session.WordWrap = false
 		m.applyWordWrap()
 		m.appendNotice("Word wrap disabled")
-		m.status = "wordwrap off"
+		m.setNotice("wordwrap off")
 
 	case "format":
 		if len(args) < 2 || !strings.EqualFold(args[1], "json") {
@@ -291,22 +311,24 @@ func (m *Model) cmdSet(args []string) {
 		}
 		m.session.Format = "json"
 		m.appendNotice("Set format to 'json'")
-		m.status = "format json"
+		m.setNotice("format json")
 
 	case "noformat":
 		m.session.Format = ""
 		m.appendNotice("Format disabled")
-		m.status = "format off"
+		m.setNotice("format off")
 
 	case "verbose":
 		m.session.Verbose = true
 		m.appendNotice("Verbose enabled")
 		m.status = m.readyStatus()
+		m.setNotice("verbose on")
 
 	case "quiet":
 		m.session.Verbose = false
 		m.appendNotice("Verbose disabled")
 		m.status = m.readyStatus()
+		m.setNotice("quiet")
 
 	case "think":
 		m.session.ThinkLevel = ""
@@ -319,14 +341,14 @@ func (m *Model) cmdSet(args []string) {
 			m.session.Think = &on
 			m.appendNotice("Thinking enabled")
 		}
-		m.status = "think set"
+		m.setNotice("think set")
 
 	case "nothink":
 		off := false
 		m.session.Think = &off
 		m.session.ThinkLevel = ""
 		m.appendNotice("Thinking disabled")
-		m.status = "think off"
+		m.setNotice("think off")
 
 	default:
 		m.appendNotice(usageSet)
@@ -367,11 +389,31 @@ func (m *Model) renderWidth() int {
 }
 
 func (m *Model) readyStatus() string {
-	base := fmt.Sprintf("model %s · ready", m.cfg.Model)
+	base := fmt.Sprintf("model %s · %s", m.cfg.Model, m.loadStateLabel())
 	if m.session.Verbose && m.lastToksPerSec > 0 {
 		return fmt.Sprintf("%s · %.1f tok/s", base, m.lastToksPerSec)
 	}
 	return base
+}
+
+func (m *Model) loadStateLabel() string {
+	if m.modelLoaded {
+		return "ready"
+	}
+	return "not loaded"
+}
+
+func (m *Model) refreshModelLoaded() {
+	if m.client == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ok, err := m.client.IsRunning(ctx, m.cfg.Model)
+	if err != nil {
+		return
+	}
+	m.modelLoaded = ok
 }
 
 func (m *Model) appendNotice(text string) {

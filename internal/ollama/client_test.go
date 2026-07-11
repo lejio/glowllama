@@ -9,6 +9,37 @@ import (
 	"time"
 )
 
+func TestStreamChatThinkingField(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/x-ndjson")
+		lines := []string{
+			`{"model":"test","message":{"role":"assistant","thinking":"let me see"},"done":false}`,
+			`{"model":"test","message":{"role":"assistant","content":"42"},"done":true}`,
+		}
+		for _, line := range lines {
+			_, _ = w.Write([]byte(line + "\n"))
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL)
+	var thinking, content strings.Builder
+	err := c.StreamChat(context.Background(), "test", []Message{{Role: "user", Content: "q"}}, ChatOptions{Think: true}, func(chunk Chunk) error {
+		thinking.WriteString(chunk.Message.Thinking)
+		content.WriteString(chunk.Message.Content)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if thinking.String() != "let me see" {
+		t.Fatalf("thinking = %q", thinking.String())
+	}
+	if content.String() != "42" {
+		t.Fatalf("content = %q", content.String())
+	}
+}
+
 func TestStreamChatConcatenatesContent(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/chat" {
@@ -125,7 +156,7 @@ func TestStreamChatEvalStats(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		_, _ = w.Write([]byte(`{"message":{"role":"assistant","content":"Hi"},"done":false}` + "\n"))
-		_, _ = w.Write([]byte(`{"message":{"role":"assistant","content":""},"done":true,"eval_count":100,"eval_duration":2000000000}` + "\n"))
+		_, _ = w.Write([]byte(`{"message":{"role":"assistant","content":""},"done":true,"prompt_eval_count":50,"eval_count":100,"eval_duration":2000000000}` + "\n"))
 	}))
 	defer srv.Close()
 
@@ -138,7 +169,7 @@ func TestStreamChatEvalStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if last.EvalCount != 100 || last.EvalDuration != 2000000000 {
+	if last.PromptEvalCount != 50 || last.EvalCount != 100 || last.EvalDuration != 2000000000 {
 		t.Fatalf("stats = %+v", last)
 	}
 	tps := last.TokensPerSecond()

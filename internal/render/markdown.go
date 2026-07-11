@@ -98,8 +98,8 @@ func stringPtr(s string) *string { return &s }
 
 func applyCodeBackground(s *ansi.StyleConfig, bg string) {
 	bgPtr := stringPtr(bg)
-	s.CodeBlock.StyleBlock.StylePrimitive.BackgroundColor = bgPtr
-	s.Code.StylePrimitive.BackgroundColor = bgPtr
+	s.CodeBlock.BackgroundColor = bgPtr
+	s.Code.BackgroundColor = bgPtr
 	if s.CodeBlock.Chroma == nil {
 		return
 	}

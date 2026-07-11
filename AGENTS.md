@@ -10,8 +10,8 @@ It is **not** a fork of Glow or Ollama.
 
 ## Hard rules
 
-1. Talk to Ollama only via HTTP (`/api/chat`, `/api/show`, `/api/create` as needed). Prefer `OLLAMA_HOST`.
-2. **Never** shell out to `glow` or `ollama run` for the core chat path.
+1. Talk to Ollama only via HTTP (`/api/chat`, `/api/show`, `/api/create`, `/api/tags`, `/api/ps` as needed). Prefer `OLLAMA_HOST`.
+2. **Never** shell out to `glow` or `ollama` for chat/`run`/list/show/ps.
 3. Re-render streaming markdown with Glamour; keep renders **throttled** (~30ms) so large models do not burn CPU.
 4. Do **not** enable `WithMouseCellMotion` — it blocks native text selection. Bracketed paste stays on (Bubble Tea default).
 5. Keep unit tests free of a live Ollama daemon (use `httptest`).
@@ -22,8 +22,9 @@ It is **not** a fork of Glow or Ollama.
 
 | Path | Role |
 |------|------|
-| `main.go` | CLI flags, ping Ollama, start Bubble Tea |
-| `internal/ollama` | HTTP client: chat stream, show, create, cancel |
+| `main.go` | Entrypoint → `internal/cli` |
+| `internal/cli` | Subcommands: `run`, `list`, `show`, `ps`, TUI launch |
+| `internal/ollama` | HTTP client: chat stream, show, create, tags, ps |
 | `internal/render` | Glamour prose, full-width Chroma code panels, fence extract |
 | `internal/ui` | Bubble Tea model + Ollama-compatible slash commands |
 | `.github/workflows/ci.yml` | vet, test -race, lint, build |
@@ -32,7 +33,9 @@ It is **not** a fork of Glow or Ollama.
 
 ```bash
 go run . [model]
+go run . run "one-shot prompt"
 go run . -s dark -w 100 qwen3-coder:30b
+go run . list
 ```
 
 Env: `OLLAMA_HOST`, `OLLAMA_MODEL`, `GLOWLLAMA_STYLE`, `GLOWLLAMA_WIDTH`.
@@ -49,12 +52,12 @@ Manual smoke against local Ollama (not CI):
 
 ```bash
 go run ./cmd/smoke/
+go run . run "Reply with **bold** only."
 ```
 
-- Unit: client (`httptest`, eval stats, show/create/options), render stabilize/throttle/full-width fences, UI token/done/cancel/tok/s, slash (`/clear`, `/set`, unknown `/foo`, `/load`).
-- Manual smoke: `cmd/smoke` streams from a local model and Glamour-renders the result.
-- UX: status shows live + final tok/s (unless `/set quiet`); `/c`/`/copy` copies last reply; `/y` / `/y n` copies a code fence; `/save` creates an Ollama model via `/api/create`. Native drag-select works because mouse capture is off. Code fences are split out and padded to wrap width so the panel background is continuous.
-
+- Unit: client (`httptest`, eval stats, show/create/tags/ps), CLI `ParseRunArgs` + one-shot render, UI slash/multiline/context meter.
+- Manual: `run` one-shot prints Glamour; bare `glowllama` opens TUI.
+- UX: single-line input with `"""` multiline; placeholder mentions `/help`; header shows context ring (`used/max`); ←/→ recall prompts; Tab/↑↓ slash suggestions.
 ## Style
 
 - Table-driven tests where cases differ only by input/output.
