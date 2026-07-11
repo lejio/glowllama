@@ -1,227 +1,238 @@
 # Extensions
 
-Draft contributor guide: package layout and slash-command extensions.
+Contributor and author guide for glowllama’s extension model.
 
-**Status:** draft — may move into `docs/` or CONTRIBUTING later.
+**Status:** scaffolding — cloud providers and real agents are interfaces/stubs; drop-in packs, declarative recipes, and sidecar tools work today. Wasm plugins are not implemented.
 
-## 1. Package layout
+## 1. Two ways to extend
 
-glowllama is a terminal chat UI for local Ollama. Assistant replies are live-rendered as markdown (Glamour prose + full-width Chroma code panels).
+| Kind | How installed | What it can do |
+|------|---------------|----------------|
+| **Built-in provider** | Compiled into the binary; selected via `config.yaml` `provider:` | Full `chat.Provider` (Ollama today; OpenAI stub reserved) |
+| **Drop-in pack** | Copy/unzip/clone a folder into `$CONFIG/glowllama/extensions/<id>/` | Declarative slash recipes, agents (`builtin:` / `sidecar:`), optional sidecar provider |
 
-Reusable libraries live at the module root. The binary wiring and TUI stay under `internal/` (not importable by other modules).
+Themes stay separate under `themes/` (see [THEME.md](THEME.md)).
 
 ```mermaid
 flowchart TB
-  subgraph root ["github.com/geneni/glowllama"]
-    main["main.go — entry → internal/cli"]
-    ollama["ollama/ — public HTTP client"]
-    render["render/ — public markdown + themes"]
-    smoke["cmd/smoke/ — live Ollama smoke"]
-    subgraph internalPkg ["internal/"]
-      cli["cli/ — flags, subcommands, TUI launch"]
-      ui["ui/ — Bubble Tea + slash registry"]
-    end
+  subgraph host [glowllama binary]
+    cli[internal/cli]
+    ui[internal/ui]
+    builtins[internal/provider]
+    loader[extension.LoadDir]
   end
-  main --> cli
-  smoke --> ollama
-  smoke --> render
+  subgraph public [public packages]
+    chatPkg[chat]
+    extPkg[extension]
+    agentPkg[agent]
+    ollamaPkg[ollama]
+    renderPkg[render]
+  end
+  subgraph disk ["$CONFIG/glowllama"]
+    themes[themes]
+    packs[extensions]
+  end
+  cli --> loader
+  loader --> packs
+  cli --> builtins
+  builtins --> ollamaPkg
+  ui --> chatPkg
+  ui --> agentPkg
 ```
 
+## 2. Install a pack (drag / copy)
 
+1. Find your config dir: `glowllama help` (printed under **Config:**).
+2. Ensure `extensions/` exists (created on first run).
+3. Copy a pack folder so it looks like:
 
-### 1.1 Layout table
-
-
-| Path            | Visibility | Role                                                    |
-| --------------- | ---------- | ------------------------------------------------------- |
-| `main.go`       | binary     | Thin entry; calls `cli.Root`                            |
-| `ollama/`       | public     | Ollama HTTP client and shared message/chunk types       |
-| `render/`       | public     | Glamour + Chroma + theme registry (`Chrome` + markdown) |
-| `internal/cli/` | internal   | Subcommand dispatch; wires ollama + render + ui         |
-| `internal/ui/`  | internal   | Chat TUI; `Backend` interface; slash `Command` registry |
-| `cmd/smoke/`    | binary     | Live-daemon smoke (not CI)                              |
-
-
-### 1.2 Dependency graph
-
-```mermaid
-flowchart LR
-  main --> cli
-  cli --> ollama
-  cli --> render
-  cli --> ui
-  ui --> ollama
-  ui --> render
-  ui -. "Backend interface" .-> ollama
+```text
+$CONFIG/glowllama/extensions/hello/extension.yaml
 ```
 
+Example from this repo:
 
+```bash
+cp -R examples/extensions/hello ~/.config/glowllama/extensions/hello
+# or Application Support path on macOS — use the path from glowllama help
+glowllama extension list
+```
 
-`*ollama.Client` satisfies `Backend`. Alternate providers can implement the same interface later.
+Then in the TUI: `/hello`, `/hello-copy hi`, `/agent`, `/agent echo hi`.
 
-Rules of thumb:
+`glowllama extension install <url>` is **not** implemented yet (documented for later).
 
-- `ollama` and `render` have no UI/CLI imports (leaves).
-- `ui` depends on ollama types + `Backend`; `render` for streaming markdown.
-- `cli` is the only package that wires everything for the binary.
-- Alternate backends later: implement `ui.Backend`; do not hard-code `*ollama.Client` inside the TUI (`Config.Client` is already `Backend`).
+**Security:** sidecars are **disabled by default**. Enabling them runs a third-party binary with your user privileges. Prefer YAML-only packs (`extension.yaml` without `provider.sidecar`) unless you trust the author and have verified the binary hash.
 
-### 1.3 Key files in `internal/ui`
+## 3. Pack layout and manifest
 
+```text
+extensions/my-ext/
+  extension.yaml    # required
+  bin/…             # optional sidecar
+  README.md         # optional
+```
 
-| File               | Role                                                         |
-| ------------------ | ------------------------------------------------------------ |
-| `backend.go`       | `Backend` interface (chat/model service)                     |
-| `command.go`       | `Command`, `CommandCtx`, `Suggestion`, registry              |
-| `builtins.go`      | Built-in slash commands (`/help`, `/clear`, `/show`, …)      |
-| `slash.go`         | `handleSlash` → registry lookup (unknown `/foo` never chats) |
-| `suggest.go`       | Tab/↑↓ completions driven by the same registry               |
-| `chrome.go`        | TUI styles from `render.Theme.Chrome`                        |
-| `model.go`         | Bubble Tea `Model`; `Config.ExtraCommands` merged at `New`   |
-| `session.go`       | Session options (`/set` …)                                   |
-| `context_meter.go` | Header used/max token ring                                   |
+### `extension.yaml` (api_version: 1)
 
+```yaml
+api_version: 1
+id: hello
+name: Hello
+description: Sample pack
+commands:
+  - names: ["/hello"]
+    usage: "/hello"
+    label: Notice from extension
+    notice: "hello from extension pack"   # shorthand notice action
+  - names: ["/hello-copy"]
+    usage: "/hello-copy [text]"
+    label: Notice and copy
+    actions:
+      - type: notice
+        text: "copied: {{args}}"
+      - type: copy
+        text: "{{args}}"
+agents:
+  - id: echo
+    label: Echo agent
+    entry: builtin:echo                   # or sidecar:<toolname>
+provider:                                 # optional; requires allow_sidecars + hash
+  id: hello-cloud
+  sidecar: bin/hello-ext
+  sidecar_sha256: "<64 hex chars from shasum -a 256>"
+```
 
-## 2. Slash-command extensions
+Startup loads every subdirectory with a valid `extension.yaml`. Invalid packs are skipped with a stderr warning.
 
-Slash commands that start with `/` are handled locally. They must **never** be forwarded to the model as a user prompt — including unknown commands like `/foo` (user sees a notice instead).
+### Declarative recipe verbs
 
-Adding a command should touch **one** registration site so that:
+Each command needs `notice` and/or `actions`. If both are set, the notice runs first, then the action list.
 
-- Enter dispatch
-- Tab / ↑↓ suggestions
-- `/help` text
+| `type` | Fields | Effect |
+|--------|--------|--------|
+| `notice` | `text` | Status/notice line (`{{args}}` → joined slash args) |
+| `copy` | `text` | Copy to clipboard |
+| `open` | `url` | Open `http://` or `https://` URL via the OS |
 
-all stay in sync.
+Unknown action types are rejected at load time. Recipes never run pack code — only host-implemented verbs.
 
-### 2.1 Command shape
+### Enabling sidecars
+
+1. Compute the hash of the binary you built or audited:
+
+```bash
+shasum -a 256 bin/hello-ext
+# or: sha256sum bin/hello-ext
+```
+
+2. Put that digest in `extension.yaml` as `sidecar_sha256`.
+
+3. Opt in via config (default is off):
+
+```yaml
+# config.yaml
+allow_sidecars: true
+```
+
+Or: `export GLOWLLAMA_ALLOW_SIDECARS=true`.
+
+Without both the opt-in and a matching hash, glowllama skips registering the sidecar (commands/agents in the same pack still load) and prints a stderr warning. The hash is checked again before every sidecar process start. Agents with `entry: sidecar:…` fail at run time with a clear error if the tool runner was not registered.
+
+## 4. Public packages
+
+| Package | Role |
+|---------|------|
+| [`chat/`](chat/) | `Message`, `Chunk`, `ChatRequest`, `Provider`, optional capabilities |
+| [`extension/`](extension/) | Manifest parse, `LoadDir`, sidecar client + tool runner |
+| [`agent/`](agent/) | Agent registry + entry dispatch (`builtin:echo`, `sidecar:…`) |
+| [`ollama/`](ollama/) | Ollama HTTP client implementing `chat.Provider` + catalog/show/ps/create |
+| [`render/`](render/) | Markdown + themes |
+
+`internal/ui` stays private. Out-of-tree Go modules can import the public packages and wire a custom `cmd/`; they cannot import `internal/ui`.
+
+### Provider interface (cloud-ready)
 
 ```go
-type Command struct {
-	Names        []string  // e.g. "/c", "/copy"
-	Usage        string    // suggestion /help usage, e.g. "/load [model]"
-	Label        string    // short description
-	HelpLine     string    // optional full /help line; else Names + Label
-	RequiresArgs bool      // Enter drills into nested suggestions first
-	Suggest      func(args []string, models []string) []Suggestion
-	Run          func(ctx CommandCtx, args []string) CommandResult
+type Provider interface {
+    ID() string
+    Ping(ctx context.Context) error
+    StreamChat(ctx context.Context, req ChatRequest, onChunk func(Chunk) error) error
 }
+
+// Optional (type-assert): ModelCatalog, ModelInspector, RunningModels, ModelFactory
 ```
 
-`CommandCtx` helpers (prefer these over digging into `Model`):
+Built-in selection:
 
-
-| Helper               | Purpose                                |
-| -------------------- | -------------------------------------- |
-| `AppendNotice(text)` | Append styled notice to the transcript |
-| `SetNotice(text)`    | Short status-line notice               |
-| `SetError(text)`     | Error line                             |
-| `ClearSession()`     | `/clear` behavior                      |
-| `Model()`            | Escape hatch when you need more        |
-
-
-`CommandResult{Quit: true}` exits the TUI (used by `/bye`, `/exit`, `/quit`).
-
-### 2.2 How to add a built-in command (in-tree PR)
-
-1. Open `internal/ui/builtins.go`.
-2. Append a `Command` to the slice returned by `builtinCommands()`.
-3. Implement `Run` (and `Suggest` if the command takes nested args).
-4. Add a table-driven test in `slash_test.go` or `command_test.go`.
-5. Run: `go test ./internal/ui/...`
-
-Example (minimal):
-
-```go
-{
-	Names: []string{"/ping"},
-	Usage: "/ping",
-	Label: "Health check notice",
-	Run: func(ctx CommandCtx, _ []string) CommandResult {
-		ctx.AppendNotice("pong")
-		return CommandResult{}
-	},
-}
+```yaml
+# config.yaml
+provider: ollama   # or openai (stub — returns not implemented)
 ```
 
-Example with nested suggestions (like `/show`):
+Flags/env: `-provider`, `GLOWLLAMA_PROVIDER`.
 
-```go
-{
-	Names:        []string{"/widget"},
-	Usage:        "/widget [topic]",
-	Label:        "Demo nested command",
-	RequiresArgs: true,
-	Suggest: func(args []string, _ []string) []Suggestion {
-		prefix := ""
-		if len(args) > 0 {
-			prefix = args[len(args)-1]
-		}
-		// Filter your topic list by prefix…
-		return []Suggestion{{
-			Completion: "info",
-			Display:    "info",
-			Label:      "Widget info",
-		}}
-	},
-	Run: func(ctx CommandCtx, args []string) CommandResult {
-		if len(args) == 0 {
-			ctx.AppendNotice("usage: /widget <topic>")
-			return CommandResult{}
-		}
-		// …
-		return CommandResult{}
-	},
-}
+In-tree providers register in [`internal/provider`](internal/provider/). Sidecar providers from packs register at startup only when `allow_sidecars` is on, `sidecar_sha256` is set, and the file hash matches.
+
+## 5. Sidecar protocol (scaffold)
+
+Stdio NDJSON. Host writes one request line; plugin replies with events.
+
+Host → plugin:
+
+```json
+{"op":"ping"}
+{"op":"chat","model":"…","messages":[{"role":"user","content":"…"}]}
+{"op":"tool","name":"run","input":"…"}
 ```
 
-Do **not** add a parallel entry in a hard-coded suggest table — there isn't one anymore. Suggest metadata lives on the `Command`.
+Plugin → host:
 
-### 2.3 How to inject commands without editing builtins
-
-When constructing the TUI from within this module (e.g. tests or a custom main under `cmd/`), pass `ExtraCommands` on `ui.Config`:
-
-```go
-m, err := ui.New(ui.Config{
-	Model: "llama3.2",
-	Host:  os.Getenv("OLLAMA_HOST"),
-	ExtraCommands: []ui.Command{{
-		Names: []string{"/ping"},
-		Usage: "/ping",
-		Label: "Health check notice",
-		Run: func(ctx ui.CommandCtx, _ []string) ui.CommandResult {
-			ctx.AppendNotice("pong")
-			return ui.CommandResult{}
-		},
-	}},
-})
+```json
+{"ok":true}
+{"event":"chunk","content":"…"}
+{"event":"text","content":"…"}
+{"event":"done"}
+{"error":"…"}
 ```
 
-Extra commands are merged after builtins at `New`. They appear in Tab suggestions and `/help` automatically.
+`ping` / `chat` power `chat.Provider`. `tool` powers agents with `entry: sidecar:<name>` (the `<name>` is sent as `name`). See [`extension/sidecar.go`](extension/sidecar.go).
 
-**Note:** package `ui` is under `internal/`, so external Go modules cannot import it. Out-of-tree “plugins” are not supported yet; contribute builtins via PR or fork the binary entrypoint inside this repo.
+## 6. Agents (scaffold)
 
-### 2.4 Checklist
+- Packs declare `agents:` entries; they appear in `/agent` and Tab suggestions.
+- `/agent` lists; `/agent <id> [input…]` runs by `entry`:
+  - `builtin:echo` (default if empty) — in-process echo stub
+  - `sidecar:<toolname>` — pack sidecar `op=tool` (requires allow_sidecars + matching hash)
+- No multi-step tool loop against a model yet — types live in [`agent/`](agent/).
 
-- [ ] `Command.Names` start with `/` and are lowercase-unique
-- [ ] `Run` is non-nil
-- [ ] `RequiresArgs` set if Enter should drill before running
-- [ ] `Suggest` implemented when nested topics/models are needed
-- [ ] Unknown `/…` still never reaches the model (registry default)
-- [ ] `go test ./internal/ui/...` passes
-- [ ] Manual: type `/` and Tab — your command appears; `/help` lists it
+## 7. Slash commands (in-tree)
 
-### 2.5 Related: themes and backends
+Built-ins still live in [`internal/ui/builtins.go`](internal/ui/builtins.go). Declarative pack commands merge as `ExtraCommands` at TUI start.
 
-- Themes (markdown **and** TUI chrome): see [THEME.md](THEME.md) — seeded YAML under the resolved config `themes/` dir (`glowllama help` prints the path), selected via `config.yaml`.
-- Alternate backends: implement `ui.Backend`; pass as `Config.Client`.
-- Message/Chunk types still live in package `ollama` for now.
+Rules:
 
-## 3. Hard rules (do not regress)
+- Any input starting with `/` is a command path — never a chat prompt.
+- Unknown `/foo` still never reaches the model.
 
-- Talk to Ollama only via HTTP (`OLLAMA_HOST`). Never shell out to `ollama`/`glow` for chat, run, list, show, or ps.
+## 8. Hard rules (do not regress)
+
+- Talk to Ollama only via HTTP (`OLLAMA_HOST`). Never shell out to `ollama`/`glow` for core chat/list/show/ps.
 - Throttle streaming markdown re-renders (~30ms).
-- Do not enable `WithMouseCellMotion` (blocks native text selection).
-- Unit tests must not require a live Ollama daemon (use `httptest`).
-- Any input starting with `/` is a slash command path — never a chat prompt.
+- Do not enable `WithMouseCellMotion`.
+- Unit tests must not require a live Ollama daemon (`httptest`).
+- Extension sidecars are an explicit trust boundary (not used for the default Ollama path).
 
+## 9. Future: Wasm
+
+A sandboxed Wasm (WASI) runtime may be added later for untrusted logic with capped capabilities. It would sit beside sidecars, not replace them: sidecars remain the path for full native tools; Wasm for constrained pack logic. Not implemented in this release.
+
+## 10. Checklist (drop-in pack)
+
+- [ ] Folder under `extensions/<id>/` with `extension.yaml`
+- [ ] `api_version: 1` and unique `id`
+- [ ] Command names start with `/` and include `notice` and/or `actions`
+- [ ] Action types only `notice` / `copy` / `open` (http(s) URLs for open)
+- [ ] Sidecar agents use `entry: sidecar:<toolname>` plus `provider.sidecar` + `sidecar_sha256` when needed
+- [ ] `glowllama extension list` shows the pack
+- [ ] Manual: `/hello` (or your command) and `/agent` if declared

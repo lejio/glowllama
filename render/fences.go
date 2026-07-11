@@ -4,13 +4,13 @@ import (
 	"strings"
 )
 
-// Fence is one markdown fenced code block.
+// Fence is one markdown fenced code block extracted for Chroma panel rendering.
 type Fence struct {
 	Lang string
 	Code string
 }
 
-// segment is either prose markdown or a fenced code block.
+// segment is either prose markdown (Glamour) or a fenced code block (Chroma panel).
 type segment struct {
 	prose string
 	fence *Fence
@@ -28,7 +28,8 @@ func ExtractFences(md string) []Fence {
 }
 
 // splitMarkdown splits md into alternating prose and fence segments.
-// An unclosed fence (odd opener) treats the remainder as fence body until EOF.
+// An unclosed fence (odd opener) treats the remainder as fence body until EOF
+// so streaming Stabilize + renderFence stay consistent.
 func splitMarkdown(md string) []segment {
 	if md == "" {
 		return nil

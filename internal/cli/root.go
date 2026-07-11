@@ -1,3 +1,8 @@
+// Package cli is the glowllama command entry: global flags, config/theme/
+// extension loading, provider selection, and subcommands (run, list, show, ps,
+// extension). Interactive chat lives in internal/ui; this package only wires it.
+//
+// Precedence for style/width/provider: config.yaml < env < flags.
 package cli
 
 import (
@@ -11,22 +16,32 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/geneni/glowllama/agent"
+	"github.com/geneni/glowllama/chat"
+	"github.com/geneni/glowllama/extension"
 	"github.com/geneni/glowllama/internal/config"
-	"github.com/geneni/glowllama/ollama"
+	"github.com/geneni/glowllama/internal/provider"
+	"github.com/geneni/glowllama/internal/ui"
 )
 
+// DefaultModel is used when neither argv nor OLLAMA_MODEL picks a model.
 const DefaultModel = "qwen3-coder:30b"
 
-// Config holds shared CLI options.
+// Config holds shared CLI options for subcommands and the TUI.
 type Config struct {
-	Style  string
-	Width  int
-	Host   string
-	Stdout io.Writer
-	Stderr io.Writer
+	Style         string
+	Width         int
+	Host          string
+	Provider      string
+	AllowSidecars bool
+	Stdout        io.Writer
+	Stderr        io.Writer
+	ExtraCommands []ui.Command
+	Packs         []extension.Pack
 }
 
 // Root dispatches glowllama subcommands from argv (typically os.Args[1:]).
+// Bare `glowllama` or `glowllama <model>` starts the TUI.
 func Root(args []string) error {
 	cfg, rest, err := parseGlobal(args)
 	if err != nil {
@@ -56,8 +71,9 @@ func Root(args []string) error {
 		return cmdShow(cfg, rest[1:])
 	case "ps":
 		return cmdPs(cfg)
+	case "extension", "ext":
+		return cmdExtension(cfg, rest[1:])
 	default:
-		// Backward compatible: glowllama [model]
 		if strings.HasPrefix(cmd, "-") {
 			return fmt.Errorf("unknown flag %q; try glowllama help", cmd)
 		}
@@ -67,23 +83,33 @@ func Root(args []string) error {
 
 func parseGlobal(args []string) (Config, []string, error) {
 	cfg := Config{
-		Width: 0,
-		Host:  envOr("OLLAMA_HOST", "http://localhost:11434"),
+		Width:    0,
+		Host:     envOr("OLLAMA_HOST", "http://localhost:11434"),
+		Provider: "ollama",
 	}
 
-	// 1) Seed config dir (config.yaml + dark/light themes) if missing.
+	// 1) Seed config dir (config.yaml + themes + extensions/) if missing.
 	if err := config.EnsureDefaults(); err != nil {
 		fmt.Fprintf(os.Stderr, "glowllama: config seed: %v\n", err)
 	}
 
-	// 2) Load theme packs from themes dir into the registry.
+	// 2) Load theme packs.
 	if _, errs := config.LoadUserThemes(); len(errs) > 0 {
 		for _, e := range errs {
 			fmt.Fprintf(os.Stderr, "glowllama: theme: %v\n", e)
 		}
 	}
 
-	// 3) config.yaml defaults (style comes from file after seed).
+	// 3) Load extension pack metadata (commands/agents applied after config).
+	packs, errs := config.LoadUserExtensions()
+	if len(errs) > 0 {
+		for _, e := range errs {
+			fmt.Fprintf(os.Stderr, "glowllama: extension: %v\n", e)
+		}
+	}
+	cfg.Packs = packs
+
+	// 4) config.yaml defaults.
 	if file, err := config.Load(); err != nil {
 		fmt.Fprintf(os.Stderr, "glowllama: config: %v\n", err)
 	} else {
@@ -93,12 +119,19 @@ func parseGlobal(args []string) (Config, []string, error) {
 		if file.Width != 0 {
 			cfg.Width = file.Width
 		}
+		if file.Provider != "" {
+			cfg.Provider = file.Provider
+		}
+		cfg.AllowSidecars = file.AllowSidecars
 	}
 	if cfg.Style == "" {
-		cfg.Style = "dark" // last resort if seed/load failed
+		cfg.Style = "dark"
+	}
+	if cfg.Provider == "" {
+		cfg.Provider = "ollama"
 	}
 
-	// 4) Environment overrides config
+	// 5) Environment overrides config
 	if v := os.Getenv("GLOWLLAMA_STYLE"); v != "" {
 		cfg.Style = v
 	}
@@ -107,20 +140,85 @@ func parseGlobal(args []string) (Config, []string, error) {
 			cfg.Width = n
 		}
 	}
+	if v := os.Getenv("GLOWLLAMA_PROVIDER"); v != "" {
+		cfg.Provider = v
+	}
+	if v := os.Getenv("GLOWLLAMA_ALLOW_SIDECARS"); v != "" {
+		if b, ok := parseBoolEnv(v); ok {
+			cfg.AllowSidecars = b
+		}
+	}
 
-	// 5) Flags override env
+	// Apply packs once allow_sidecars is known.
+	applyExtensionPacks(packs, cfg.AllowSidecars)
+	cfg.ExtraCommands = ui.CommandsFromPacks(packs)
+
+	// 6) Flags override env
 	fs := flag.NewFlagSet("glowllama", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	style := fs.String("s", cfg.Style, "theme / Glamour style")
 	width := fs.Int("w", cfg.Width, "word wrap width (0 = terminal)")
-	host := fs.String("host", cfg.Host, "Ollama base URL")
+	host := fs.String("host", cfg.Host, "provider base URL")
+	prov := fs.String("provider", cfg.Provider, "chat provider id")
 	if err := fs.Parse(args); err != nil {
 		return cfg, nil, err
 	}
 	cfg.Style = *style
 	cfg.Width = *width
 	cfg.Host = *host
+	cfg.Provider = *prov
 	return cfg, fs.Args(), nil
+}
+
+// applyExtensionPacks registers agents always, and sidecar providers/tool
+// runners only when allow_sidecars is true and sidecar_sha256 verifies.
+// Failures are warned on stderr and skipped so a bad pack never blocks startup.
+func applyExtensionPacks(packs []extension.Pack, allowSidecars bool) {
+	ui.RegisterAgentsFromPacks(packs)
+	for _, p := range packs {
+		if p.Manifest.Provider == nil {
+			continue
+		}
+		path := p.SidecarPath()
+		if path == "" {
+			continue
+		}
+		id := p.Manifest.Provider.ID
+		if id == "" {
+			id = p.Manifest.ID
+		}
+		if !allowSidecars {
+			fmt.Fprintf(os.Stderr, "glowllama: extension %q: sidecar skipped (set allow_sidecars: true in config.yaml)\n", p.Manifest.ID)
+			continue
+		}
+		sum := strings.TrimSpace(p.Manifest.Provider.SidecarSHA256)
+		if sum == "" {
+			fmt.Fprintf(os.Stderr, "glowllama: extension %q: sidecar skipped (missing sidecar_sha256)\n", p.Manifest.ID)
+			continue
+		}
+		if err := extension.VerifyFileSHA256(path, sum); err != nil {
+			fmt.Fprintf(os.Stderr, "glowllama: extension %q: sidecar skipped (%v)\n", p.Manifest.ID, err)
+			continue
+		}
+		sid, spath, sha := id, path, sum
+		provider.Register(sid, func(string) (chat.Provider, error) {
+			return extension.NewSidecarProvider(sid, spath, sha), nil
+		})
+		agent.RegisterToolRunner(p.Manifest.ID, extension.SidecarToolRunner{
+			Proc: extension.NewSidecarProcess(spath, sha),
+		})
+	}
+}
+
+func parseBoolEnv(v string) (bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true, true
+	case "0", "false", "no", "off":
+		return false, true
+	default:
+		return false, false
+	}
 }
 
 func defaultModel() string {
@@ -137,23 +235,27 @@ Commands:
   list, ls                List local models
   show <model> [topic]    Show model metadata
   ps                      List running models
+  extension list          List installed extension packs
   help                    Show this help
 
 With no command, glowllama [model] starts the interactive TUI.
 
 Flags:
-  -s string     Theme name (default %q)
-  -w int        Wrap width (0 = terminal width)
-  -host string  Ollama base URL (default %q)
+  -s string         Theme name (default %q)
+  -w int            Wrap width (0 = terminal width)
+  -host string      Provider base URL (default %q)
+  -provider string  Provider id (default %q)
 
 Environment:
   OLLAMA_HOST, OLLAMA_MODEL, GLOWLLAMA_STYLE, GLOWLLAMA_WIDTH
-  GLOWLLAMA_CONFIG_DIR   Override config directory (default: user config/glowllama)
+  GLOWLLAMA_PROVIDER, GLOWLLAMA_ALLOW_SIDECARS, GLOWLLAMA_CONFIG_DIR
 
 Config:
-  %s/config.yaml     defaults (seeded with style: dark on first run)
-  %s/themes/*.yaml   theme packs (dark.yaml + light.yaml seeded on first run)
-`, envOr("GLOWLLAMA_STYLE", "dark"), envOr("OLLAMA_HOST", "http://localhost:11434"), cfgDirHelp(), cfgDirHelp())
+  %s/config.yaml          defaults (style, provider, allow_sidecars, width)
+  %s/themes/*.yaml        theme packs
+  %s/extensions/*/        drop-in extension packs
+`, envOr("GLOWLLAMA_STYLE", "dark"), envOr("OLLAMA_HOST", "http://localhost:11434"), envOr("GLOWLLAMA_PROVIDER", "ollama"),
+		cfgDirHelp(), cfgDirHelp(), cfgDirHelp())
 }
 
 func cfgDirHelp() string {
@@ -164,8 +266,11 @@ func cfgDirHelp() string {
 	return dir
 }
 
-func newClient(cfg Config) (*ollama.Client, error) {
-	client := ollama.NewClient(cfg.Host)
+func newClient(cfg Config) (chat.Provider, error) {
+	client, err := provider.Lookup(cfg.Provider, cfg.Host)
+	if err != nil {
+		return nil, err
+	}
 	if err := client.Ping(context.Background()); err != nil {
 		return nil, err
 	}

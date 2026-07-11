@@ -1,3 +1,6 @@
+// Command glowllama is a terminal chat UI for local Ollama with live Glamour
+// markdown rendering. All Ollama traffic goes over HTTP; see internal/cli for
+// flags, subcommands, and TUI launch.
 package main
 
 import (

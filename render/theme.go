@@ -8,7 +8,8 @@ import (
 )
 
 // Chrome is TUI chrome colors (ANSI-256 index or #RRGGBB).
-// Empty fields inherit from the registered "dark" theme when merged.
+// Empty fields inherit from the registered "dark" theme when merged so packs
+// only need to override the slots they care about.
 type Chrome struct {
 	Title            string // "glowllama" brand
 	Status           string // model line, notices, status
@@ -25,7 +26,7 @@ type Chrome struct {
 	InputBG          string // input row background
 	InputPrompt      string
 	InputPlaceholder string
-	InputText        string // focused text fg (optional)
+	InputText        string // focused text fg (optional; empty = terminal default)
 	InputBlurPrompt  string
 	InputBlurText    string
 }

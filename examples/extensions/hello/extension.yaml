@@ -1,0 +1,21 @@
+api_version: 1
+id: hello
+name: Hello
+description: Sample drop-in extension pack for glowllama.
+commands:
+  - names: ["/hello"]
+    usage: "/hello"
+    label: Notice from the hello pack
+    notice: "hello from extension pack"
+  - names: ["/hello-copy"]
+    usage: "/hello-copy [text]"
+    label: Notice and copy text
+    actions:
+      - type: notice
+        text: "copied: {{args}}"
+      - type: copy
+        text: "{{args}}"
+agents:
+  - id: echo
+    label: Echo agent (scaffold)
+    entry: builtin:echo

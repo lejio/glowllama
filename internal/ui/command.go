@@ -14,10 +14,11 @@ type Suggestion struct {
 
 // CommandResult is returned by a slash command handler.
 type CommandResult struct {
-	Quit bool
+	Quit bool // true → exit the TUI (/bye, /exit, /quit)
 }
 
-// CommandCtx is the narrow surface slash handlers may use.
+// CommandCtx is the narrow surface slash handlers may use without reaching
+// into Model fields directly.
 type CommandCtx struct {
 	m *Model
 }
@@ -26,10 +27,17 @@ type CommandCtx struct {
 // Prefer the helper methods on CommandCtx when possible.
 func (c CommandCtx) Model() *Model { return c.m }
 
-func (c CommandCtx) SetNotice(s string)    { c.m.setNotice(s) }
+// SetNotice replaces the ephemeral status-feedback line above the status bar.
+func (c CommandCtx) SetNotice(s string) { c.m.setNotice(s) }
+
+// AppendNotice adds styled text into the transcript (durable, scrollable).
 func (c CommandCtx) AppendNotice(s string) { c.m.appendNotice(s) }
-func (c CommandCtx) SetError(s string)     { c.m.showErr = s }
-func (c CommandCtx) ClearSession()         { c.m.clearSession() }
+
+// SetError shows a red error line under the transcript until cleared.
+func (c CommandCtx) SetError(s string) { c.m.showErr = s }
+
+// ClearSession clears chat history and transcript (keeps system message).
+func (c CommandCtx) ClearSession() { c.m.clearSession() }
 
 // Command describes a slash command (dispatch, suggestions, and /help).
 type Command struct {
@@ -37,11 +45,12 @@ type Command struct {
 	Usage        string   // shown in /help and suggestions
 	Label        string   // short description
 	HelpLine     string   // optional full /help line; empty → derived from Names+Label
-	RequiresArgs bool
+	RequiresArgs bool     // Enter drills instead of running when args still needed
 	Suggest      func(args []string, models []string) []Suggestion // optional nested
 	Run          func(ctx CommandCtx, args []string) CommandResult
 }
 
+// commandRegistry maps slash names to Command and builds /help + top-level suggestions.
 type commandRegistry struct {
 	commands []Command
 	byName   map[string]int // name → index in commands
@@ -113,7 +122,8 @@ func (r *commandRegistry) topLevelEntries() []suggestEntry {
 }
 
 // usageForAlias picks a suggestion usage string for a specific alias.
-// Primary name gets Command.Usage; aliases get just the alias (or Usage if shared).
+// Primary name gets Command.Usage; short aliases stay short unless Usage
+// already starts with that alias (so "/c" does not show "/c [unused]").
 func usageForAlias(name string, c Command) string {
 	if len(c.Names) == 0 {
 		return name

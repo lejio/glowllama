@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/geneni/glowllama/render"
@@ -13,6 +15,7 @@ func TestParseGlobalSeedsDefaults(t *testing.T) {
 	t.Setenv("GLOWLLAMA_CONFIG_DIR", tmp)
 	t.Setenv("GLOWLLAMA_STYLE", "")
 	t.Setenv("GLOWLLAMA_WIDTH", "")
+	t.Setenv("GLOWLLAMA_PROVIDER", "")
 	render.ClearThemesForTest()
 
 	cfg, rest, err := parseGlobal(nil)
@@ -25,7 +28,13 @@ func TestParseGlobalSeedsDefaults(t *testing.T) {
 	if cfg.Style != "dark" {
 		t.Fatalf("Style = %q, want dark from seeded config", cfg.Style)
 	}
+	if cfg.Provider != "ollama" {
+		t.Fatalf("Provider = %q", cfg.Provider)
+	}
 	if _, err := os.Stat(filepath.Join(tmp, "config.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "extensions")); err != nil {
 		t.Fatal(err)
 	}
 	if Lookup := render.LookupTheme("dark"); Lookup.Name != "dark" || Lookup.Chrome.Title == "" {
@@ -33,6 +42,60 @@ func TestParseGlobalSeedsDefaults(t *testing.T) {
 	}
 	if Lookup := render.LookupTheme("light"); Lookup.Name != "light" {
 		t.Fatalf("light not registered: %+v", Lookup)
+	}
+}
+
+func TestParseGlobalLoadsExtensionPack(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("GLOWLLAMA_CONFIG_DIR", tmp)
+	t.Setenv("GLOWLLAMA_STYLE", "")
+	t.Setenv("GLOWLLAMA_WIDTH", "")
+	t.Setenv("GLOWLLAMA_PROVIDER", "")
+	render.ClearThemesForTest()
+
+	pack := filepath.Join(tmp, "extensions", "hello")
+	if err := os.MkdirAll(pack, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(`
+api_version: 1
+id: hello
+name: Hello
+commands:
+  - names: ["/hello"]
+    usage: "/hello"
+    label: hi
+    notice: "hello from pack"
+agents:
+  - id: echo
+    label: Echo
+    entry: builtin:echo
+`)
+	if err := os.WriteFile(filepath.Join(pack, "extension.yaml"), body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, _, err := parseGlobal(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Provider != "ollama" {
+		t.Fatalf("Provider = %q", cfg.Provider)
+	}
+	if len(cfg.Packs) != 1 || cfg.Packs[0].Manifest.ID != "hello" {
+		t.Fatalf("Packs = %+v", cfg.Packs)
+	}
+	if len(cfg.ExtraCommands) != 1 {
+		t.Fatalf("ExtraCommands = %+v", cfg.ExtraCommands)
+	}
+
+	var out bytes.Buffer
+	cfg.Stdout = &out
+	if err := cmdExtensionList(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "hello") {
+		t.Fatalf("list output = %q", out.String())
 	}
 }
 
@@ -46,7 +109,6 @@ func TestParseGlobalConfigAndFlagOverride(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(tmp, "themes"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Pre-seed via EnsureDefaults path: write config + themes ourselves then parse
 	cfg, _, err := parseGlobal(nil) // seeds dark
 	if err != nil {
 		t.Fatal(err)

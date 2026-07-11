@@ -9,10 +9,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// themeFile is the shareable YAML theme pack schema.
+// themeFile is the shareable YAML theme pack schema (see THEME.md).
 type themeFile struct {
 	Name       string     `yaml:"name"`
-	Base       string     `yaml:"base"`
+	Base       string     `yaml:"base"` // dark|light → Glamour StyleConfig only
 	CodeBG     string     `yaml:"code_bg"`
 	ChromaName string     `yaml:"chroma_name"`
 	Chrome     chromeFile `yaml:"chrome"`

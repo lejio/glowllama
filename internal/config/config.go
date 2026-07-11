@@ -1,3 +1,8 @@
+// Package config resolves the user config directory, seeds defaults, and loads
+// config.yaml plus theme and extension packs.
+//
+// Override the root with GLOWLLAMA_CONFIG_DIR (tests and custom layouts).
+// EnsureDefaults never overwrites existing files.
 package config
 
 import (
@@ -8,20 +13,25 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/geneni/glowllama/extension"
 	"github.com/geneni/glowllama/render"
 )
 
 const appDirName = "glowllama"
 
+// Bundled dark/light packs seeded into ThemesDir when missing.
+//
 //go:embed bundled/dark.yaml bundled/light.yaml
 var bundledThemes embed.FS
 
-const defaultConfigYAML = "style: dark\n"
+const defaultConfigYAML = "style: dark\nprovider: ollama\n"
 
-// File is the optional ~/.config/glowllama/config.yaml schema.
+// File is the optional config.yaml schema.
 type File struct {
-	Style string `yaml:"style"`
-	Width int    `yaml:"width"`
+	Style         string `yaml:"style"`
+	Width         int    `yaml:"width"`
+	Provider      string `yaml:"provider"`
+	AllowSidecars bool   `yaml:"allow_sidecars"` // required to exec extension sidecars
 }
 
 // Dir returns the glowllama config directory.
@@ -56,6 +66,15 @@ func ThemesDir() (string, error) {
 	return filepath.Join(dir, "themes"), nil
 }
 
+// ExtensionsDir is Dir()/extensions.
+func ExtensionsDir() (string, error) {
+	dir, err := Dir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "extensions"), nil
+}
+
 // ConfigPath is Dir()/config.yaml.
 func ConfigPath() (string, error) {
 	dir, err := Dir()
@@ -77,6 +96,10 @@ func EnsureDefaults() error {
 	}
 	themesDir := filepath.Join(dir, "themes")
 	if err := os.MkdirAll(themesDir, 0o755); err != nil {
+		return err
+	}
+	extDir := filepath.Join(dir, "extensions")
+	if err := os.MkdirAll(extDir, 0o755); err != nil {
 		return err
 	}
 
@@ -135,4 +158,13 @@ func LoadUserThemes() (loaded []string, errs []error) {
 		return nil, []error{err}
 	}
 	return render.LoadThemesDir(dir)
+}
+
+// LoadUserExtensions loads drop-in packs from ExtensionsDir().
+func LoadUserExtensions() (packs []extension.Pack, errs []error) {
+	dir, err := ExtensionsDir()
+	if err != nil {
+		return nil, []error{err}
+	}
+	return extension.LoadDir(dir)
 }

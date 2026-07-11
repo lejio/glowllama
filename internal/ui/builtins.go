@@ -3,8 +3,11 @@ package ui
 import (
 	"strconv"
 	"strings"
+
+	"github.com/geneni/glowllama/agent"
 )
 
+// shortcutsText is printed by /help shortcuts.
 const shortcutsText = `Keybindings:
   Enter         Send / next suggestion page if args needed / newline in """ multiline
   """ … """     Multiline prompt (Ollama-compatible)
@@ -17,6 +20,7 @@ const shortcutsText = `Keybindings:
   Ctrl+D        Quit (when idle)
   PgUp / PgDn   Scroll the transcript`
 
+// Nested suggestion topics for /show, /set, and /help.
 var showTopics = []suggestEntry{
 	{"info", "info", "Model details"},
 	{"license", "license", "License text"},
@@ -45,6 +49,9 @@ var helpTopics = []suggestEntry{
 	{"shortcuts", "shortcuts", "Keybindings"},
 }
 
+// builtinCommands returns the built-in slash commands registered into every
+// Model via newCommandRegistry. Extension packs add ExtraCommands on top;
+// names colliding with builtins replace the prior byName entry.
 func builtinCommands() []Command {
 	return []Command{
 		{
@@ -173,6 +180,31 @@ func builtinCommands() []Command {
 				ctx.m.copyCodeBlock(n)
 				return CommandResult{}
 			},
+		},
+		{
+			Names:        []string{"/agent"},
+			Usage:        "/agent [id] [input…]",
+			Label:        "List or run registered agents",
+			HelpLine:     "/agent [id] […]     List or run extension agents (scaffold)",
+			RequiresArgs: false,
+			Suggest: func(args []string, _ []string) []Suggestion {
+				if len(args) > 1 {
+					return nil
+				}
+				prefix := argPrefix(args)
+				var out []Suggestion
+				for _, s := range agent.List() {
+					if prefix == "" || strings.HasPrefix(strings.ToLower(s.ID), strings.ToLower(prefix)) {
+						out = append(out, Suggestion{
+							Completion: s.ID,
+							Display:    s.ID,
+							Label:      s.Label,
+						})
+					}
+				}
+				return out
+			},
+			Run: cmdAgent,
 		},
 	}
 }

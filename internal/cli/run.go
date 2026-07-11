@@ -7,6 +7,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/geneni/glowllama/chat"
 	"github.com/geneni/glowllama/ollama"
 	"github.com/geneni/glowllama/render"
 	"github.com/geneni/glowllama/internal/ui"
@@ -48,9 +49,13 @@ func cmdRun(cfg Config, args []string) error {
 		return err
 	}
 	ctx := context.Background()
-	tags, err := client.List(ctx)
-	if err != nil {
-		return err
+	var tags []ollama.ModelTag
+	// Catalog is optional: without it, a single arg is always treated as a prompt.
+	if cat, ok := chat.AsCatalog(client); ok {
+		tags, err = cat.List(ctx)
+		if err != nil {
+			return err
+		}
 	}
 	parsed := ParseRunArgs(args, defaultModel(), tags)
 	if parsed.TUI {
@@ -66,11 +71,12 @@ func RunTUI(cfg Config, model string) error {
 		return err
 	}
 	m, err := ui.New(ui.Config{
-		Model:  model,
-		Style:  cfg.Style,
-		Width:  cfg.Width,
-		Host:   cfg.Host,
-		Client: client,
+		Model:         model,
+		Style:         cfg.Style,
+		Width:         cfg.Width,
+		Host:          cfg.Host,
+		Client:        client,
+		ExtraCommands: cfg.ExtraCommands,
 	})
 	if err != nil {
 		return err
@@ -81,7 +87,7 @@ func RunTUI(cfg Config, model string) error {
 }
 
 // RunOneShot streams a single chat turn and prints Glamour-rendered markdown.
-func RunOneShot(cfg Config, client *ollama.Client, model, prompt string) error {
+func RunOneShot(cfg Config, client chat.Provider, model, prompt string) error {
 	if strings.TrimSpace(prompt) == "" {
 		return fmt.Errorf("prompt is required")
 	}
@@ -94,9 +100,10 @@ func RunOneShot(cfg Config, client *ollama.Client, model, prompt string) error {
 	}
 
 	var raw strings.Builder
-	err := client.StreamChat(context.Background(), model, []ollama.Message{
-		{Role: "user", Content: prompt},
-	}, ollama.ChatOptions{}, func(chunk ollama.Chunk) error {
+	err := client.StreamChat(context.Background(), chat.ChatRequest{
+		Model:    model,
+		Messages: []chat.Message{{Role: "user", Content: prompt}},
+	}, func(chunk chat.Chunk) error {
 		raw.WriteString(chunk.Message.Content)
 		return nil
 	})

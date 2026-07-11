@@ -7,10 +7,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/geneni/glowllama/chat"
 	"github.com/geneni/glowllama/ollama"
 )
 
-// ringGlyph returns a Unicode ring for pct in [0,1].
+// ringGlyph returns a Unicode ring for pct in [0,1] (empty → full).
 func ringGlyph(pct float64) string {
 	if pct < 0 {
 		pct = 0
@@ -42,7 +43,8 @@ func formatTokens(n int) string {
 	}
 }
 
-// resolveNumCtx picks the effective context window from session options and Show.
+// resolveNumCtx picks the effective context window: session Options.num_ctx
+// wins, then Modelfile parameters, then model_info *.context_length.
 func resolveNumCtx(opts map[string]any, info *ollama.ShowResponse) int {
 	if n := numCtxFromOptions(opts); n > 0 {
 		return n
@@ -92,6 +94,7 @@ func numCtxFromParameters(parameters string) int {
 			}
 		}
 	}
+	// Fallback: some Modelfiles put PARAMETER lines on one line.
 	fields := strings.Fields(parameters)
 	for i := 0; i+1 < len(fields); i++ {
 		if fields[i] == "num_ctx" {
@@ -140,15 +143,20 @@ func (m *Model) refreshContextMax(info *ollama.ShowResponse) {
 }
 
 func (m *Model) fetchAndRefreshContextMax() {
+	insp, ok := chat.AsInspector(m.client)
+	if !ok {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	info, err := m.client.Show(ctx, m.cfg.Model)
+	info, err := insp.Show(ctx, m.cfg.Model)
 	if err != nil {
 		return
 	}
 	m.refreshContextMax(info)
 }
 
+// contextMeterView is the header ring "glyph used/max" (warn style at ≥80%).
 func (m Model) contextMeterView() string {
 	if m.ctxMax <= 0 {
 		return ""

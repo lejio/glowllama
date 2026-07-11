@@ -22,6 +22,11 @@ func (e suggestEntry) display() string {
 const maxSuggestVisible = 6
 
 // slashSuggestions returns filtered completions for the current input line.
+//
+// Rules: only single-line input starting with "/"; one nested arg page after
+// the command; once a full arg is chosen (two fields + trailing space, or more
+// than two fields), suggestions stop so free-form typing can continue.
+// Tab accepts a row; ↑/↓ cycle and prefill (see Model.cycleSuggestion).
 func slashSuggestions(reg *commandRegistry, input string, models []string) []suggestion {
 	if input == "" || !strings.HasPrefix(input, "/") || strings.Contains(input, "\n") {
 		return nil
@@ -62,6 +67,7 @@ func filterSuggestions(entries []suggestEntry, prefix string) []suggestion {
 }
 
 // applySuggestion replaces the current token (or appends after a trailing space).
+// Completions always end with a space so the next Tab/Enter can drill or run.
 func applySuggestion(input string, s suggestion) string {
 	if s.Completion == "" {
 		return input
@@ -84,6 +90,8 @@ func applySuggestion(input string, s suggestion) string {
 	return base + " " + s.Completion + " "
 }
 
+// suggestionIncomplete is true when the display still shows placeholders
+// (e.g. "[name]"), so Enter should not execute the command yet.
 func suggestionIncomplete(s suggestion) bool {
 	return strings.Contains(s.Display, "[")
 }
@@ -97,6 +105,9 @@ func suggestionCommand(input string) string {
 }
 
 // suggestParentInput returns the previous drill level for Esc back.
+//
+// Trailing space means the user already accepted a token ("/show " → "/show");
+// otherwise the last field is stripped ("/show info" → "/show ").
 func suggestParentInput(input string) string {
 	if input == "" {
 		return input

@@ -24,7 +24,7 @@ func TestStreamChatThinkingField(t *testing.T) {
 
 	c := NewClient(srv.URL)
 	var thinking, content strings.Builder
-	err := c.StreamChat(context.Background(), "test", []Message{{Role: "user", Content: "q"}}, ChatOptions{Think: true}, func(chunk Chunk) error {
+	err := c.StreamChat(context.Background(), ChatRequest{Model: "test", Messages: []Message{{Role: "user", Content: "q"}}, Options: ChatOptions{Think: true}}, func(chunk Chunk) error {
 		thinking.WriteString(chunk.Message.Thinking)
 		content.WriteString(chunk.Message.Content)
 		return nil
@@ -64,7 +64,7 @@ func TestStreamChatConcatenatesContent(t *testing.T) {
 	c := NewClient(srv.URL)
 	var got strings.Builder
 	var done bool
-	err := c.StreamChat(context.Background(), "test", []Message{{Role: "user", Content: "hi"}}, ChatOptions{}, func(chunk Chunk) error {
+	err := c.StreamChat(context.Background(), ChatRequest{Model: "test", Messages: []Message{{Role: "user", Content: "hi"}}}, func(chunk Chunk) error {
 		got.WriteString(chunk.Message.Content)
 		if chunk.Done {
 			done = true
@@ -89,7 +89,7 @@ func TestStreamChatHTTPError(t *testing.T) {
 	defer srv.Close()
 
 	c := NewClient(srv.URL)
-	err := c.StreamChat(context.Background(), "test", []Message{{Role: "user", Content: "hi"}}, ChatOptions{}, func(Chunk) error {
+	err := c.StreamChat(context.Background(), ChatRequest{Model: "test", Messages: []Message{{Role: "user", Content: "hi"}}}, func(Chunk) error {
 		return nil
 	})
 	if err == nil {
@@ -121,7 +121,7 @@ func TestStreamChatCancel(t *testing.T) {
 		cancel()
 	}()
 
-	err := c.StreamChat(ctx, "test", []Message{{Role: "user", Content: "hi"}}, ChatOptions{}, func(Chunk) error {
+	err := c.StreamChat(ctx, ChatRequest{Model: "test", Messages: []Message{{Role: "user", Content: "hi"}}}, func(Chunk) error {
 		return nil
 	})
 	if err == nil {
@@ -131,7 +131,7 @@ func TestStreamChatCancel(t *testing.T) {
 
 func TestStreamChatRequiresModel(t *testing.T) {
 	c := NewClient("http://example.com")
-	err := c.StreamChat(context.Background(), "", nil, ChatOptions{}, func(Chunk) error { return nil })
+	err := c.StreamChat(context.Background(), ChatRequest{}, func(Chunk) error { return nil })
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -144,7 +144,7 @@ func TestStreamChatOllamaErrorField(t *testing.T) {
 	defer srv.Close()
 
 	c := NewClient(srv.URL)
-	err := c.StreamChat(context.Background(), "missing", []Message{{Role: "user", Content: "hi"}}, ChatOptions{}, func(Chunk) error {
+	err := c.StreamChat(context.Background(), ChatRequest{Model: "missing", Messages: []Message{{Role: "user", Content: "hi"}}}, func(Chunk) error {
 		return nil
 	})
 	if err == nil || !strings.Contains(err.Error(), "model not found") {
@@ -162,7 +162,7 @@ func TestStreamChatEvalStats(t *testing.T) {
 
 	c := NewClient(srv.URL)
 	var last Chunk
-	err := c.StreamChat(context.Background(), "test", []Message{{Role: "user", Content: "hi"}}, ChatOptions{}, func(chunk Chunk) error {
+	err := c.StreamChat(context.Background(), ChatRequest{Model: "test", Messages: []Message{{Role: "user", Content: "hi"}}}, func(chunk Chunk) error {
 		last = chunk
 		return nil
 	})

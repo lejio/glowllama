@@ -56,7 +56,8 @@ func stylesForTheme(styleName string) uiStyles {
 	return buildStylesFrom(render.LookupTheme(styleName).Chrome)
 }
 
-// applyTextareaStyles paints the input row from chrome colors.
+// applyTextareaStyles paints the input row from chrome colors so focused and
+// blurred states share the same InputBG (full-width bar look).
 func applyTextareaStyles(ta *textarea.Model, s uiStyles, width int) {
 	_ = width
 	bg := s.inputBG
