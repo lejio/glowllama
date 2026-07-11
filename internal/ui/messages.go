@@ -8,7 +8,11 @@ type streamTokenMsg struct {
 }
 
 // streamDoneMsg signals the stream finished successfully.
-type streamDoneMsg struct{}
+type streamDoneMsg struct {
+	EvalCount    int
+	EvalDuration int64
+	TokensPerSec float64
+}
 
 // streamErrMsg signals a stream or request failure.
 type streamErrMsg struct {

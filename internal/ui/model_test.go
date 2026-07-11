@@ -1,7 +1,12 @@
 package ui
 
 import (
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/charmbracelet/bubbles/textarea"
+	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/geneni/glowllama/internal/ollama"
 	"github.com/geneni/glowllama/internal/render"
@@ -17,6 +22,7 @@ func newTestModel(t *testing.T) *Model {
 		cfg:      Config{Model: "test"},
 		renderer: r,
 		history:  nil,
+		session:  newSession(),
 	}
 }
 
@@ -114,6 +120,134 @@ func TestUpdateStreamError(t *testing.T) {
 	}
 	if um.showErr != "boom" {
 		t.Fatalf("showErr = %q", um.showErr)
+	}
+}
+
+func TestUpdateStreamDoneToks(t *testing.T) {
+	m := newTestModel(t)
+	m.ready = true
+	m.streaming = true
+	m.streamRaw = "Hi"
+	updated, _ := m.Update(streamDoneMsg{TokensPerSec: 42.5, EvalCount: 10, EvalDuration: 1e9})
+	um := updated.(Model)
+	if um.streaming {
+		t.Fatal("expected not streaming")
+	}
+	if um.LastToksPerSec() != 42.5 {
+		t.Fatalf("tok/s = %v", um.LastToksPerSec())
+	}
+	if !strings.Contains(um.Status(), "42.5 tok/s") {
+		t.Fatalf("status = %q", um.Status())
+	}
+}
+
+func TestUpdateTokenCountsApprox(t *testing.T) {
+	m := newTestModel(t)
+	m.ready = true
+	m.streaming = true
+	m.streamStart = time.Now().Add(-1 * time.Second)
+	updated, _ := m.Update(streamTokenMsg{Content: "abcd"})
+	um := updated.(Model)
+	if um.ApproxTokens() != 4 {
+		t.Fatalf("approx = %d", um.ApproxTokens())
+	}
+	if !strings.Contains(um.Status(), "tok/s") {
+		t.Fatalf("status = %q", um.Status())
+	}
+}
+
+func TestSlashCopyReply(t *testing.T) {
+	m := newTestModel(t)
+	m.ready = true
+	m.history = []ollama.Message{
+		{Role: "assistant", Content: "hello **world**"},
+	}
+	m.textarea = textarea.New()
+	m.textarea.SetValue("/copy")
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	um := updated.(Model)
+	st := um.Status()
+	if st != "copied last reply" && st != "copy failed" && st != "nothing to copy" {
+		t.Fatalf("status = %q", st)
+	}
+	if um.textarea.Value() != "" {
+		t.Fatal("expected textarea cleared")
+	}
+}
+
+func TestSlashCopyCodeBlockIndexed(t *testing.T) {
+	m := newTestModel(t)
+	m.ready = true
+	m.history = []ollama.Message{
+		{Role: "assistant", Content: "see:\n```go\nfirst\n```\n\nand:\n```\nsecond\n```\n"},
+	}
+	m.textarea = textarea.New()
+	m.textarea.SetValue("/y 1")
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	um := updated.(Model)
+	st := um.Status()
+	if st != "copied code block (1/2)" && st != "copy failed" {
+		t.Fatalf("status = %q", st)
+	}
+}
+
+func TestSlashCopyCodeBlockLast(t *testing.T) {
+	m := newTestModel(t)
+	m.ready = true
+	m.history = []ollama.Message{
+		{Role: "assistant", Content: "```\na\n```\n```\nb\n```\n"},
+	}
+	m.textarea = textarea.New()
+	m.textarea.SetValue("/y")
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	um := updated.(Model)
+	st := um.Status()
+	if st != "copied code block (2/2)" && st != "copy failed" {
+		t.Fatalf("status = %q", st)
+	}
+}
+
+func TestSlashCopyCodeBlockOutOfRange(t *testing.T) {
+	m := newTestModel(t)
+	m.ready = true
+	m.history = []ollama.Message{
+		{Role: "assistant", Content: "```\nonly\n```\n"},
+	}
+	m.textarea = textarea.New()
+	m.textarea.SetValue("/y 9")
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	um := updated.(Model)
+	if um.Status() != "no code block 9 (have 1)" {
+		t.Fatalf("status = %q", um.Status())
+	}
+}
+
+func TestSlashCopyCodeBlockNone(t *testing.T) {
+	m := newTestModel(t)
+	m.ready = true
+	m.history = []ollama.Message{
+		{Role: "assistant", Content: "no fences"},
+	}
+	m.textarea = textarea.New()
+	m.textarea.SetValue("/y")
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	um := updated.(Model)
+	if um.Status() != "no code block to copy" {
+		t.Fatalf("status = %q", um.Status())
+	}
+}
+
+func TestBareCYDoesNotCopy(t *testing.T) {
+	m := newTestModel(t)
+	m.ready = true
+	m.history = []ollama.Message{
+		{Role: "assistant", Content: "```\ncode\n```\n"},
+	}
+	m.textarea = textarea.New()
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	um := updated.(Model)
+	if strings.Contains(um.Status(), "copied") {
+		t.Fatalf("bare y should not copy, status = %q", um.Status())
 	}
 }
 

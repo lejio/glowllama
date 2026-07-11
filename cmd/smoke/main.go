@@ -29,7 +29,7 @@ func main() {
 	var raw strings.Builder
 	err := client.StreamChat(context.Background(), model, []ollama.Message{
 		{Role: "user", Content: "Reply with one short sentence using **bold** markdown."},
-	}, func(chunk ollama.Chunk) error {
+	}, ollama.ChatOptions{}, func(chunk ollama.Chunk) error {
 		raw.WriteString(chunk.Message.Content)
 		return nil
 	})

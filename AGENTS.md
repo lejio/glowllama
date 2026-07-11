@@ -10,20 +10,22 @@ It is **not** a fork of Glow or Ollama.
 
 ## Hard rules
 
-1. Talk to Ollama only via HTTP `POST /api/chat` (streaming NDJSON). Prefer `OLLAMA_HOST`.
+1. Talk to Ollama only via HTTP (`/api/chat`, `/api/show`, `/api/create` as needed). Prefer `OLLAMA_HOST`.
 2. **Never** shell out to `glow` or `ollama run` for the core chat path.
 3. Re-render streaming markdown with Glamour; keep renders **throttled** (~30ms) so large models do not burn CPU.
-4. Keep unit tests free of a live Ollama daemon (use `httptest`).
-5. Prefer small packages under `internal/`; avoid new dependencies unless necessary.
+4. Do **not** enable `WithMouseCellMotion` — it blocks native text selection. Bracketed paste stays on (Bubble Tea default).
+5. Keep unit tests free of a live Ollama daemon (use `httptest`).
+6. Prefer small packages under `internal/`; avoid new dependencies unless necessary.
+7. Slash commands that start with `/` are handled in `internal/ui/slash.go` and must **never** be forwarded as user prompts (including unknown `/foo`).
 
 ## Layout
 
 | Path | Role |
 |------|------|
 | `main.go` | CLI flags, ping Ollama, start Bubble Tea |
-| `internal/ollama` | HTTP client, NDJSON stream, cancel |
-| `internal/render` | Glamour wrapper, fence stabilize, throttle |
-| `internal/ui` | Bubble Tea model (viewport + textarea) |
+| `internal/ollama` | HTTP client: chat stream, show, create, cancel |
+| `internal/render` | Glamour prose, full-width Chroma code panels, fence extract |
+| `internal/ui` | Bubble Tea model + Ollama-compatible slash commands |
 | `.github/workflows/ci.yml` | vet, test -race, lint, build |
 
 ## Run
@@ -49,8 +51,9 @@ Manual smoke against local Ollama (not CI):
 go run ./cmd/smoke/
 ```
 
-- Unit: client (`httptest`), render stabilize/throttle, UI token/done/cancel helpers.
+- Unit: client (`httptest`, eval stats, show/create/options), render stabilize/throttle/full-width fences, UI token/done/cancel/tok/s, slash (`/clear`, `/set`, unknown `/foo`, `/load`).
 - Manual smoke: `cmd/smoke` streams from a local model and Glamour-renders the result.
+- UX: status shows live + final tok/s (unless `/set quiet`); `/c`/`/copy` copies last reply; `/y` / `/y n` copies a code fence; `/save` creates an Ollama model via `/api/create`. Native drag-select works because mouse capture is off. Code fences are split out and padded to wrap width so the panel background is continuous.
 
 ## Style
 

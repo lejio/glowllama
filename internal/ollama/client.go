@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -26,6 +27,39 @@ type Chunk struct {
 	Message Message `json:"message"`
 	Done    bool    `json:"done"`
 	Error   string  `json:"error,omitempty"`
+
+	EvalCount    int   `json:"eval_count,omitempty"`
+	EvalDuration int64 `json:"eval_duration,omitempty"`
+}
+
+// TokensPerSecond returns Ollama's reported generation rate, or 0 if unavailable.
+func (c Chunk) TokensPerSecond() float64 {
+	if c.EvalCount <= 0 || c.EvalDuration <= 0 {
+		return 0
+	}
+	secs := float64(c.EvalDuration) / 1e9
+	if secs <= 0 {
+		return 0
+	}
+	return float64(c.EvalCount) / secs
+}
+
+// ChatOptions are optional fields for /api/chat.
+type ChatOptions struct {
+	Options map[string]any
+	Format  string // "" or "json"
+	Think   any    // bool or string level; nil omitted
+}
+
+// ShowResponse is a subset of /api/show used by slash commands.
+type ShowResponse struct {
+	License    string         `json:"license"`
+	Modelfile  string         `json:"modelfile"`
+	Parameters string         `json:"parameters"`
+	Template   string         `json:"template"`
+	System     string         `json:"system"`
+	Details    map[string]any `json:"details"`
+	ModelInfo  map[string]any `json:"model_info"`
 }
 
 // Client talks to a local Ollama HTTP API.
@@ -43,28 +77,34 @@ func NewClient(host string) *Client {
 	return &Client{
 		BaseURL: host,
 		HTTPClient: &http.Client{
-			Timeout: 0, // streaming; cancel via context
+			Timeout: 0,
 		},
 	}
 }
 
 type chatRequest struct {
-	Model    string    `json:"model"`
-	Messages []Message `json:"messages"`
-	Stream   bool      `json:"stream"`
+	Model    string         `json:"model"`
+	Messages []Message      `json:"messages"`
+	Stream   bool           `json:"stream"`
+	Options  map[string]any `json:"options,omitempty"`
+	Format   string         `json:"format,omitempty"`
+	Think    any            `json:"think,omitempty"`
 }
 
 // StreamChat posts to /api/chat with stream=true and invokes onChunk for each NDJSON line.
-// It returns when the stream ends, the context is canceled, or an error occurs.
-func (c *Client) StreamChat(ctx context.Context, model string, messages []Message, onChunk func(Chunk) error) error {
+func (c *Client) StreamChat(ctx context.Context, model string, messages []Message, opts ChatOptions, onChunk func(Chunk) error) error {
 	if model == "" {
 		return fmt.Errorf("model is required")
 	}
-	body, err := json.Marshal(chatRequest{
+	reqBody := chatRequest{
 		Model:    model,
 		Messages: messages,
 		Stream:   true,
-	})
+		Options:  opts.Options,
+		Format:   opts.Format,
+		Think:    opts.Think,
+	}
+	body, err := json.Marshal(reqBody)
 	if err != nil {
 		return fmt.Errorf("marshal request: %w", err)
 	}
@@ -87,7 +127,6 @@ func (c *Client) StreamChat(ctx context.Context, model string, messages []Messag
 	}
 
 	scanner := bufio.NewScanner(resp.Body)
-	// Models can emit long lines; bump the buffer.
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
 	for scanner.Scan() {
@@ -118,6 +157,73 @@ func (c *Client) StreamChat(ctx context.Context, model string, messages []Messag
 	return nil
 }
 
+// Show fetches model metadata via POST /api/show.
+func (c *Client) Show(ctx context.Context, model string) (*ShowResponse, error) {
+	if model == "" {
+		return nil, fmt.Errorf("model is required")
+	}
+	body, err := json.Marshal(map[string]string{"model": model})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/api/show", bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("show request: %w", err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("ollama returned %s: %s", resp.Status, strings.TrimSpace(string(b)))
+	}
+	var out ShowResponse
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, fmt.Errorf("decode show: %w", err)
+	}
+	return &out, nil
+}
+
+// CreateModel creates a derived model via POST /api/create (Ollama /save semantics).
+func (c *Client) CreateModel(ctx context.Context, name, from, system string, messages []Message) error {
+	if name == "" || from == "" {
+		return fmt.Errorf("model name and from are required")
+	}
+	payload := map[string]any{
+		"model":  name,
+		"from":   from,
+		"stream": false,
+	}
+	if system != "" {
+		payload["system"] = system
+	}
+	if len(messages) > 0 {
+		payload["messages"] = messages
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/api/create", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("create request: %w", err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("ollama returned %s: %s", resp.Status, strings.TrimSpace(string(b)))
+	}
+	return nil
+}
+
 // Ping checks that the Ollama server is reachable.
 func (c *Client) Ping(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -135,4 +241,21 @@ func (c *Client) Ping(ctx context.Context) error {
 		return fmt.Errorf("ollama at %s returned %s", c.BaseURL, resp.Status)
 	}
 	return nil
+}
+
+// ParseOptionValue converts a parameter string to a JSON-friendly value.
+func ParseOptionValue(s string) any {
+	if s == "true" {
+		return true
+	}
+	if s == "false" {
+		return false
+	}
+	if i, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return i
+	}
+	if f, err := strconv.ParseFloat(s, 64); err == nil {
+		return f
+	}
+	return s
 }

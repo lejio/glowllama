@@ -90,3 +90,24 @@ func TestRenderThrottled(t *testing.T) {
 		t.Fatalf("after wait ok=%v err=%v", ok, err)
 	}
 }
+
+func TestCodeBlockHasBackground(t *testing.T) {
+	r, err := New(Options{Style: "dark", Width: 60})
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := r.Render("```go\nfmt.Println(1)\n```")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := r.Render("just a paragraph of text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code == plain {
+		t.Fatal("code and plain should differ")
+	}
+	if !strings.Contains(code, "48;") {
+		t.Fatalf("expected background ANSI (48;) in code output, got %q", code)
+	}
+}

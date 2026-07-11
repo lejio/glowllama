@@ -42,11 +42,52 @@ glowllama -host http://127.0.0.1:11434 llama3.2
 
 | Key | Action |
 |-----|--------|
-| Enter | Send |
+| Enter | Send prompt or run a slash command |
 | Ctrl+J | Newline |
+| PgUp / PgDn | Scroll transcript |
 | Ctrl+C | Cancel generation (or quit if idle) |
 | Esc / Ctrl+D | Quit (when idle) |
-| `/bye` | Quit |
+
+### Slash commands
+
+Ollama-compatible session commands (handled locally — never sent as chat text):
+
+| Command | Action |
+|---------|--------|
+| `/?`, `/help` | Show command list |
+| `/? shortcuts` | Show glowllama keybindings |
+| `/clear` | Clear chat history and transcript (keeps system message) |
+| `/show <topic>` | Show model metadata (`info`, `license`, `modelfile`, `parameters`, `system`, `template`) |
+| `/load <model>` | Switch model and clear chat |
+| `/save <name>` | Create a derived Ollama model from this session (`/api/create`) |
+| `/set parameter <name> <value>` | Persist option for every `/api/chat` |
+| `/set system …` | Set system prompt |
+| `/set history` / `nohistory` | Keep full context, or send only system + latest turn |
+| `/set wordwrap` / `nowordwrap` | Toggle wrap width |
+| `/set format json` / `noformat` | JSON mode on/off |
+| `/set verbose` / `quiet` | Show or hide tok/s |
+| `/set think` / `nothink` [level] | Pass `think` on chat |
+| `/bye`, `/exit`, `/quit` | Quit |
+
+glowllama extras:
+
+| Command | Action |
+|---------|--------|
+| `/c` or `/copy` | Copy last assistant reply (raw markdown) |
+| `/y` | Copy last fenced code block (source only) |
+| `/y 2` | Copy code block 2 (1-based) from that reply |
+
+Unknown `/…` commands print a help-style error and are **not** forwarded to the model.
+
+`/save` creates an Ollama model (same as upstream `ollama run` `/save`), not a local transcript file.
+
+### Selection and paste
+
+Mouse capture is disabled so you can drag-select transcript text and use your terminal’s copy (Cmd/Ctrl+C). Paste into the input box normally (bracketed paste is on by default).
+
+For large code blocks, prefer **`/y`** or **`/y n`** instead of trying to drag-select while scrolling.
+
+Fenced code is drawn as a full-width background panel. While generating, the status line shows a live **tok/s** estimate; after a reply finishes it shows Ollama’s reported rate.
 
 ### Environment
 
@@ -72,4 +113,3 @@ go run ./cmd/smoke/
 ## License
 
 MIT
-# glowllama
