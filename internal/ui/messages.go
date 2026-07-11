@@ -1,7 +1,5 @@
 package ui
 
-import "github.com/geneni/glowllama/internal/ollama"
-
 // streamTokenMsg is a content or thinking delta from the assistant stream.
 type streamTokenMsg struct {
 	Content  string
@@ -23,8 +21,3 @@ type streamErrMsg struct {
 
 // streamCancelMsg is sent after the user cancels an in-flight generation.
 type streamCancelMsg struct{}
-
-// chatHistoryMsg carries the messages to send (for tests / introspection).
-type chatHistoryMsg struct {
-	Messages []ollama.Message
-}

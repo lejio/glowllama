@@ -19,13 +19,13 @@ func cmdList(cfg Config) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(cfg.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tSIZE\tMODIFIED")
+	_, _ = fmt.Fprintln(tw, "NAME\tSIZE\tMODIFIED")
 	for _, t := range tags {
 		name := t.Name
 		if name == "" {
 			name = t.Model
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\n", name, formatBytes(t.Size), t.ModifiedAt)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\n", name, formatBytes(t.Size), t.ModifiedAt)
 	}
 	return tw.Flush()
 }
@@ -40,7 +40,7 @@ func cmdPs(cfg Config) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(cfg.Stdout, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tSIZE\tPROCESSOR\tUNTIL")
+	_, _ = fmt.Fprintln(tw, "NAME\tSIZE\tPROCESSOR\tUNTIL")
 	for _, m := range models {
 		name := m.Name
 		if name == "" {
@@ -59,7 +59,7 @@ func cmdPs(cfg Config) error {
 		if until == "" {
 			until = "-"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", name, formatBytes(m.Size), proc, until)
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", name, formatBytes(m.Size), proc, until)
 	}
 	return tw.Flush()
 }
@@ -90,7 +90,7 @@ func cmdShow(cfg Config, args []string) error {
 		if info.Details != nil {
 			for _, k := range []string{"family", "parameter_size", "quantization_level", "format"} {
 				if v, ok := info.Details[k]; ok {
-					fmt.Fprintf(&b, "%s:\t%v\n", k, v)
+					_, _ = fmt.Fprintf(&b, "%s:\t%v\n", k, v)
 				}
 			}
 		}
@@ -99,7 +99,7 @@ func cmdShow(cfg Config, args []string) error {
 		} else {
 			text = b.String()
 		}
-		fmt.Fprint(cfg.Stdout, text)
+		_, _ = fmt.Fprint(cfg.Stdout, text)
 		return nil
 	case "license":
 		text = orEmpty(info.License, "No license was specified.")
@@ -122,10 +122,10 @@ func cmdShow(cfg Config, args []string) error {
 	}
 	out, err := r.Render("```\n" + text + "\n```")
 	if err != nil {
-		fmt.Fprintln(cfg.Stdout, text)
+		_, _ = fmt.Fprintln(cfg.Stdout, text)
 		return nil
 	}
-	fmt.Fprintln(cfg.Stdout, out)
+	_, _ = fmt.Fprintln(cfg.Stdout, out)
 	return nil
 }
 

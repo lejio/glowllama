@@ -27,7 +27,8 @@ jobs:
       - name: golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
-          version: v2.1.6
+          # v2.9.0+ required for go1.26 (toolchain in go.mod)
+          version: v2.12.2
 
       - name: Build
         run: go build -o glowllama .

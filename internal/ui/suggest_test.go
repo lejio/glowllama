@@ -252,16 +252,13 @@ func TestEscBacksSuggestionDrill(t *testing.T) {
 	m.textarea.SetValue("/show")
 	m.refreshSuggestions()
 
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
 	um := updated.(Model)
-	if cmd != nil {
-		// Enter drill should not quit
-	}
 	if len(um.suggestions) == 0 {
 		t.Fatal("expected topics after drill")
 	}
 
-	updated, cmd = um.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	updated, cmd := um.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	um = updated.(Model)
 	if cmd != nil {
 		t.Fatal("Esc should not quit during suggestion drill")

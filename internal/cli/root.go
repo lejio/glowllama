@@ -90,7 +90,7 @@ func defaultModel() string {
 }
 
 func printHelp(w io.Writer) {
-	fmt.Fprintf(w, `Usage: glowllama [flags] [command]
+	_, _ = fmt.Fprintf(w, `Usage: glowllama [flags] [command]
 
 Live Ollama chat with Glamour markdown rendering.
 

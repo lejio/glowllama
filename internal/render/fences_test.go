@@ -145,7 +145,7 @@ func visibleWithoutBG(line string) []string {
 	for i < len(line) {
 		if line[i] == '\x1b' && i+1 < len(line) && line[i+1] == '[' {
 			j := i + 2
-			for j < len(line) && !((line[j] >= 'A' && line[j] <= 'Z') || (line[j] >= 'a' && line[j] <= 'z')) {
+			for j < len(line) && (line[j] < 'A' || line[j] > 'Z') && (line[j] < 'a' || line[j] > 'z') {
 				j++
 			}
 			if j < len(line) && line[j] == 'm' {

@@ -121,7 +121,7 @@ func (c *Client) StreamChat(ctx context.Context, model string, messages []Messag
 	if err != nil {
 		return fmt.Errorf("chat request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
@@ -177,7 +177,7 @@ func (c *Client) Show(ctx context.Context, model string) (*ShowResponse, error) 
 	if err != nil {
 		return nil, fmt.Errorf("show request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("ollama returned %s: %s", resp.Status, strings.TrimSpace(string(b)))
@@ -218,7 +218,7 @@ func (c *Client) CreateModel(ctx context.Context, name, from, system string, mes
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("ollama returned %s: %s", resp.Status, strings.TrimSpace(string(b)))
@@ -238,7 +238,7 @@ func (c *Client) Ping(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("cannot reach ollama at %s: %w", c.BaseURL, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("ollama at %s returned %s", c.BaseURL, resp.Status)
 	}
@@ -264,7 +264,7 @@ func (c *Client) List(ctx context.Context) ([]ModelTag, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tags request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("ollama returned %s: %s", resp.Status, strings.TrimSpace(string(b)))
@@ -297,7 +297,7 @@ func (c *Client) ListRunning(ctx context.Context) ([]RunningModel, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ps request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("ollama returned %s: %s", resp.Status, strings.TrimSpace(string(b)))

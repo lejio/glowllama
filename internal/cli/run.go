@@ -116,6 +116,6 @@ func RunOneShot(cfg Config, client *ollama.Client, model, prompt string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(cfg.Stdout, out)
+	_, _ = fmt.Fprintln(cfg.Stdout, out)
 	return nil
 }
