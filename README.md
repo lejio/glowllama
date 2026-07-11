@@ -132,8 +132,28 @@ Fenced code is drawn as a full-width background panel. While a reply is in fligh
 |----------|---------|
 | `OLLAMA_HOST` | Base URL (default `http://localhost:11434`) |
 | `OLLAMA_MODEL` | Default model if no arg is given |
-| `GLOWLLAMA_STYLE` | Default Glamour style |
-| `GLOWLLAMA_WIDTH` | Default wrap width |
+| `GLOWLLAMA_STYLE` | Default theme name (overrides `config.yaml`) |
+| `GLOWLLAMA_WIDTH` | Default wrap width (overrides `config.yaml`) |
+| `GLOWLLAMA_CONFIG_DIR` | Override config directory (default: user config `glowllama/`) |
+
+### Config and themes
+
+On first run, glowllama seeds a config directory with `config.yaml` (`style: dark`) and `themes/dark.yaml` + `themes/light.yaml`. Themes are loaded only from that directory (no hardcoded theme registry).
+
+On macOS the default seed path is `~/Library/Application Support/glowllama/`. If `~/.config/glowllama/` already exists, that directory is preferred. Override with `GLOWLLAMA_CONFIG_DIR`. `glowllama help` prints the resolved path.
+
+```yaml
+# config.yaml (in the resolved config dir)
+style: dark
+width: 100
+```
+
+```bash
+cp themes/sepia.yaml ~/Library/Application\ Support/glowllama/themes/  # or ~/.config/glowllama/themes/
+glowllama -s sepia
+```
+
+See [THEME.md](THEME.md) for the YAML schema and precedence.
 
 ## Develop
 

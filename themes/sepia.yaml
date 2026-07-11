@@ -1,0 +1,31 @@
+# Example shareable theme pack for glowllama.
+# Install:
+#   mkdir -p ~/.config/glowllama/themes
+#   cp themes/sepia.yaml ~/.config/glowllama/themes/
+# Then set permanently in ~/.config/glowllama/config.yaml:
+#   style: sepia
+# Or: glowllama -s sepia
+# Or: export GLOWLLAMA_STYLE=sepia
+
+name: sepia
+base: dark
+code_bg: "#2b241c"
+chroma_name: glowllama-sepia
+chrome:
+  title: "180"
+  status: "244"
+  user: "136"
+  assistant: "180"
+  error: "167"
+  help: "243"
+  rule: "238"
+  suggest: "180"
+  suggest_active: "214"
+  spinner: "180"
+  meter: "244"
+  meter_warn: "208"
+  input_bg: "235"
+  input_prompt: "180"
+  input_placeholder: "240"
+  input_blur_prompt: "244"
+  input_blur_text: "245"

@@ -7,14 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
-
-	"github.com/geneni/glowllama/internal/ollama"
-)
-
-var (
-	meterStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
-	meterWarnStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("208"))
+	"github.com/geneni/glowllama/ollama"
 )
 
 // ringGlyph returns a Unicode ring for pct in [0,1].
@@ -161,15 +154,15 @@ func (m Model) contextMeterView() string {
 		return ""
 	}
 	if m.ctxUsed <= 0 {
-		return meterStyle.Render(fmt.Sprintf("○ —/%s", formatTokens(m.ctxMax)))
+		return m.styles.meter.Render(fmt.Sprintf("○ —/%s", formatTokens(m.ctxMax)))
 	}
 	pct := float64(m.ctxUsed) / float64(m.ctxMax)
 	if pct > 1 {
 		pct = 1
 	}
-	style := meterStyle
+	style := m.styles.meter
 	if pct >= 0.8 {
-		style = meterWarnStyle
+		style = m.styles.meterWarn
 	}
 	return style.Render(fmt.Sprintf("%s %s/%s", ringGlyph(pct), formatTokens(m.ctxUsed), formatTokens(m.ctxMax)))
 }

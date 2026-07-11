@@ -1,6 +1,7 @@
 package render
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -48,8 +49,8 @@ func New(opts Options) (*Markdown, error) {
 		throttle = defaultThrottle
 	}
 
-	styleCfg := styleConfigFor(style)
-	r, err := newRenderer(style, width, styleCfg)
+	th := lookupTheme(style)
+	r, err := newRenderer(style, width, th.StyleConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -57,41 +58,26 @@ func New(opts Options) (*Markdown, error) {
 		renderer: r,
 		style:    style,
 		width:    width,
-		bg:       codeBGForStyle(style),
-		theme:    chromaThemeName(style),
-		styleCfg: styleCfg,
+		bg:       th.CodeBG,
+		theme:    th.ChromaName,
+		styleCfg: th.StyleConfig,
 		throttle: throttle,
 	}, nil
 }
 
-func styleConfigFor(style string) ansi.StyleConfig {
-	switch style {
-	case "light":
-		return enhancedLightStyle()
-	default:
-		// dark and unknown named styles: use enhanced dark chroma for fences;
-		// Glamour stock path still used for prose when style is not dark/light.
-		if style == "dark" || style == "" {
-			return enhancedDarkStyle()
-		}
-		return enhancedDarkStyle()
-	}
-}
-
 func newRenderer(style string, width int, styleCfg ansi.StyleConfig) (*glamour.TermRenderer, error) {
-	opts := []glamour.TermRendererOption{
+	if !themeRegistered(style) {
+		names := ThemeNames()
+		if len(names) == 0 {
+			return nil, fmt.Errorf("unknown theme %q (no themes loaded; check themes dir)", style)
+		}
+		return nil, fmt.Errorf("unknown theme %q (available: %s)", style, strings.Join(names, ", "))
+	}
+	return glamour.NewTermRenderer(
 		glamour.WithWordWrap(width),
 		glamour.WithChromaFormatter("terminal16m"),
-	}
-	switch style {
-	case "dark", "":
-		opts = append(opts, glamour.WithStyles(styleCfg))
-	case "light":
-		opts = append(opts, glamour.WithStyles(styleCfg))
-	default:
-		opts = append(opts, glamour.WithStylePath(style))
-	}
-	return glamour.NewTermRenderer(opts...)
+		glamour.WithStyles(styleCfg),
+	)
 }
 
 func stringPtr(s string) *string { return &s }
@@ -242,8 +228,8 @@ func (m *Markdown) SetWidth(style string, width int) error {
 	if width <= 0 {
 		width = 80
 	}
-	styleCfg := styleConfigFor(style)
-	r, err := newRenderer(style, width, styleCfg)
+	th := lookupTheme(style)
+	r, err := newRenderer(style, width, th.StyleConfig)
 	if err != nil {
 		return err
 	}
@@ -252,8 +238,8 @@ func (m *Markdown) SetWidth(style string, width int) error {
 	m.renderer = r
 	m.style = style
 	m.width = width
-	m.bg = codeBGForStyle(style)
-	m.theme = chromaThemeName(style)
-	m.styleCfg = styleCfg
+	m.bg = th.CodeBG
+	m.theme = th.ChromaName
+	m.styleCfg = th.StyleConfig
 	return nil
 }

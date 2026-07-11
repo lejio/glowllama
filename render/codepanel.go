@@ -22,20 +22,6 @@ const (
 
 var chromaMu sync.Mutex
 
-func codeBGForStyle(style string) string {
-	if style == "light" {
-		return codeBGLight
-	}
-	return codeBGDark
-}
-
-func chromaThemeName(style string) string {
-	if style == "light" {
-		return "glowllama-light"
-	}
-	return "glowllama-dark"
-}
-
 func ensureChromaStyle(theme string, cfg ansi.StyleConfig) {
 	chromaMu.Lock()
 	defer chromaMu.Unlock()

@@ -1,0 +1,25 @@
+# Default light theme. Seeded into ~/.config/glowllama/themes/ on first run.
+# Edit this file (or the copy under your config dir) to customize chrome colors.
+
+name: light
+base: light
+code_bg: "#e8e8f0"
+chroma_name: glowllama-light
+chrome:
+  title: "125"
+  status: "240"
+  user: "26"
+  assistant: "125"
+  error: "160"
+  help: "243"
+  rule: "250"
+  suggest: "240"
+  suggest_active: "125"
+  spinner: "125"
+  meter: "240"
+  meter_warn: "166"
+  input_bg: "255"
+  input_prompt: "125"
+  input_placeholder: "246"
+  input_blur_prompt: "243"
+  input_blur_text: "245"

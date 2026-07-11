@@ -4,42 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/geneni/glowllama/internal/ollama"
+	"github.com/geneni/glowllama/ollama"
 )
 
 const (
 	usageShow      = "Available Commands:\n  /show info\n  /show license\n  /show modelfile\n  /show parameters\n  /show system\n  /show template"
 	usageSet       = "Available Commands:\n  /set parameter ...\n  /set system <string>\n  /set history\n  /set nohistory\n  /set wordwrap\n  /set nowordwrap\n  /set format json\n  /set noformat\n  /set verbose\n  /set quiet\n  /set think [level]\n  /set nothink"
 	usageParameter = "Available Commands:\n  /set parameter <name> <value>"
-	helpText = `Available Commands:
-  /help, /?           Show this help message
-  /help shortcuts     Show keybindings
-  /clear              Clear session context (keeps system message)
-  /show <topic>       Show model info (info, license, modelfile, parameters, system, template)
-  /load <model>       Switch model and clear chat
-  /save <name>        Create a derived Ollama model from this session
-  /set …              Session options (parameter, system, history, format, think, …)
-  /bye, /exit, /quit  Exit
-  /c, /copy           Copy last assistant reply
-  /y [n]              Copy last or nth code fence
-
-Multiline: type """ then Enter, paste or write, end with """ on its own (or same line).
-Context: header ring shows used/max tokens after each reply (prompt + generation vs num_ctx).`
-	shortcutsText = `Keybindings:
-  Enter         Send / next suggestion page if args needed / newline in """ multiline
-  """ … """     Multiline prompt (Ollama-compatible)
-  Tab           Accept slash-command suggestion
-  ↑ / ↓         Cycle suggestions (prefills input)
-  Esc           Back one suggestion page
-  ← / →         Previous / next submitted prompt (when not suggesting)
-  Ctrl+J        Insert newline without sending
-  Ctrl+C        Cancel generation / quit if idle
-  Ctrl+D        Quit (when idle)
-  PgUp / PgDn   Scroll the transcript`
 )
 
 // handleSlash runs a leading slash command. Returns handled=true if the input
@@ -55,67 +29,16 @@ func (m *Model) handleSlash(prompt string) (handled bool, quit bool) {
 	m.showErr = ""
 	m.clearNotice()
 
-	switch cmd {
-	case "/?", "/help":
-		if len(args) == 1 && strings.EqualFold(args[0], "shortcuts") {
-			m.appendNotice(shortcutsText)
-		} else {
-			m.appendNotice(helpText)
-		}
-		return true, false
-
-	case "/bye", "/exit", "/quit":
-		return true, true
-
-	case "/clear":
-		m.clearSession()
-		return true, false
-
-	case "/show":
-		m.cmdShow(args)
-		return true, false
-
-	case "/load":
-		m.cmdLoad(args)
-		return true, false
-
-	case "/save":
-		m.cmdSave(args)
-		return true, false
-
-	case "/set":
-		m.cmdSet(args)
-		return true, false
-
-	case "/c", "/copy":
-		if len(args) != 0 {
-			m.setNotice("usage: /c")
-			return true, false
-		}
-		m.copyLastAssistant()
-		return true, false
-
-	case "/y":
-		if len(args) == 0 {
-			m.copyCodeBlock(0)
-			return true, false
-		}
-		if len(args) != 1 {
-			m.setNotice("usage: /y [n]")
-			return true, false
-		}
-		n, err := strconv.Atoi(args[0])
-		if err != nil || n < 1 {
-			m.setNotice("usage: /y [n]")
-			return true, false
-		}
-		m.copyCodeBlock(n)
-		return true, false
-
-	default:
+	if m.registry == nil {
+		m.registry = newCommandRegistry(nil)
+	}
+	c, ok := m.registry.lookup(cmd)
+	if !ok {
 		m.appendNotice(fmt.Sprintf("Unknown command '%s'. Type /help for help", cmd))
 		return true, false
 	}
+	res := c.Run(CommandCtx{m: m}, args)
+	return true, res.Quit
 }
 
 func (m *Model) clearSession() {
@@ -417,14 +340,14 @@ func (m *Model) refreshModelLoaded() {
 }
 
 func (m *Model) appendNotice(text string) {
-	m.transcript += helpStyle.Render(text) + "\n\n"
+	m.transcript += m.styles.help.Render(text) + "\n\n"
 	if m.ready {
 		m.refreshViewport(true)
 	}
 }
 
 func (m *Model) appendShowOutput(text string) {
-	rendered := helpStyle.Render(text)
+	rendered := m.styles.help.Render(text)
 	if out, err := m.renderer.Render("```\n" + text + "\n```"); err == nil {
 		rendered = out
 	}

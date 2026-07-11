@@ -10,6 +10,7 @@ import (
 )
 
 func TestTextareaPlaceholderFillsWidth(t *testing.T) {
+	ensureUITestThemes(t)
 	lipgloss.SetColorProfile(termenv.TrueColor)
 	const width = 80
 	ta := textarea.New()
@@ -19,7 +20,8 @@ func TestTextareaPlaceholderFillsWidth(t *testing.T) {
 	ta.ShowLineNumbers = false
 	ta.MaxWidth = 0
 	ta.Focus()
-	applyTextareaStyles(&ta, width)
+	styles := stylesForTheme("dark")
+	applyTextareaStyles(&ta, styles, width)
 	ta.SetWidth(width)
 
 	raw := ta.View()
@@ -28,7 +30,7 @@ func TestTextareaPlaceholderFillsWidth(t *testing.T) {
 		t.Fatalf("expected raw placeholder to have unstyled trailing pad, got %q", rawLine)
 	}
 
-	view := padInputLine(raw, width)
+	view := padInputLine(raw, width, styles.inputBG)
 	// First grapheme is the cursor; remainder is "sk anything…"
 	if !strings.Contains(view, "sk anything") {
 		t.Fatalf("placeholder text missing: %q", view)
@@ -48,17 +50,21 @@ func TestTextareaPlaceholderFillsWidth(t *testing.T) {
 }
 
 func TestPadInputLine(t *testing.T) {
+	ensureUITestThemes(t)
 	lipgloss.SetColorProfile(termenv.TrueColor)
-	got := padInputLine("❯ hello", 20)
+	bg := stylesForTheme("dark").inputBG
+	got := padInputLine("❯ hello", 20, bg)
 	if lipgloss.Width(got) != 20 {
 		t.Fatalf("width = %d, want 20 (%q)", lipgloss.Width(got), got)
 	}
 }
 
 func TestPadInputLineRepaintsPlainTrailingSpaces(t *testing.T) {
+	ensureUITestThemes(t)
 	lipgloss.SetColorProfile(termenv.TrueColor)
+	bg := stylesForTheme("dark").inputBG
 	raw := "\x1b[48;5;236m❯ Ask anything\x1b[0m" + strings.Repeat(" ", 40) + "\x1b[0m"
-	got := padInputLine(raw, 80)
+	got := padInputLine(raw, 80, bg)
 	if lipgloss.Width(got) != 80 {
 		t.Fatalf("width = %d, want 80", lipgloss.Width(got))
 	}

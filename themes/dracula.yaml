@@ -1,0 +1,25 @@
+# Dracula — popular dark theme for editors/terminals.
+# Install into the themes dir from `glowllama help`, then: glowllama -s dracula
+
+name: dracula
+base: dark
+code_bg: "#282a36"
+chroma_name: glowllama-dracula
+chrome:
+  title: "#bd93f9"
+  status: "#6272a4"
+  user: "#8be9fd"
+  assistant: "#bd93f9"
+  error: "#ff5555"
+  help: "#6272a4"
+  rule: "#44475a"
+  suggest: "#6272a4"
+  suggest_active: "#ff79c6"
+  spinner: "#bd93f9"
+  meter: "#6272a4"
+  meter_warn: "#ffb86c"
+  input_bg: "#44475a"
+  input_prompt: "#bd93f9"
+  input_placeholder: "#6272a4"
+  input_blur_prompt: "#6272a4"
+  input_blur_text: "#f8f8f2"

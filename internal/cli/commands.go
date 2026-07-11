@@ -6,7 +6,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/geneni/glowllama/internal/render"
+	"github.com/geneni/glowllama/render"
 )
 
 func cmdList(cfg Config) error {

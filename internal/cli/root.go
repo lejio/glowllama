@@ -11,7 +11,8 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/geneni/glowllama/internal/ollama"
+	"github.com/geneni/glowllama/internal/config"
+	"github.com/geneni/glowllama/ollama"
 )
 
 const DefaultModel = "qwen3-coder:30b"
@@ -66,14 +67,51 @@ func Root(args []string) error {
 
 func parseGlobal(args []string) (Config, []string, error) {
 	cfg := Config{
-		Style: envOr("GLOWLLAMA_STYLE", "dark"),
-		Width: envInt("GLOWLLAMA_WIDTH", 0),
+		Width: 0,
 		Host:  envOr("OLLAMA_HOST", "http://localhost:11434"),
 	}
 
+	// 1) Seed config dir (config.yaml + dark/light themes) if missing.
+	if err := config.EnsureDefaults(); err != nil {
+		fmt.Fprintf(os.Stderr, "glowllama: config seed: %v\n", err)
+	}
+
+	// 2) Load theme packs from themes dir into the registry.
+	if _, errs := config.LoadUserThemes(); len(errs) > 0 {
+		for _, e := range errs {
+			fmt.Fprintf(os.Stderr, "glowllama: theme: %v\n", e)
+		}
+	}
+
+	// 3) config.yaml defaults (style comes from file after seed).
+	if file, err := config.Load(); err != nil {
+		fmt.Fprintf(os.Stderr, "glowllama: config: %v\n", err)
+	} else {
+		if file.Style != "" {
+			cfg.Style = file.Style
+		}
+		if file.Width != 0 {
+			cfg.Width = file.Width
+		}
+	}
+	if cfg.Style == "" {
+		cfg.Style = "dark" // last resort if seed/load failed
+	}
+
+	// 4) Environment overrides config
+	if v := os.Getenv("GLOWLLAMA_STYLE"); v != "" {
+		cfg.Style = v
+	}
+	if v := os.Getenv("GLOWLLAMA_WIDTH"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			cfg.Width = n
+		}
+	}
+
+	// 5) Flags override env
 	fs := flag.NewFlagSet("glowllama", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	style := fs.String("s", cfg.Style, "Glamour style")
+	style := fs.String("s", cfg.Style, "theme / Glamour style")
 	width := fs.Int("w", cfg.Width, "word wrap width (0 = terminal)")
 	host := fs.String("host", cfg.Host, "Ollama base URL")
 	if err := fs.Parse(args); err != nil {
@@ -104,13 +142,26 @@ Commands:
 With no command, glowllama [model] starts the interactive TUI.
 
 Flags:
-  -s string     Glamour style (default %q)
+  -s string     Theme name (default %q)
   -w int        Wrap width (0 = terminal width)
   -host string  Ollama base URL (default %q)
 
 Environment:
   OLLAMA_HOST, OLLAMA_MODEL, GLOWLLAMA_STYLE, GLOWLLAMA_WIDTH
-`, envOr("GLOWLLAMA_STYLE", "dark"), envOr("OLLAMA_HOST", "http://localhost:11434"))
+  GLOWLLAMA_CONFIG_DIR   Override config directory (default: user config/glowllama)
+
+Config:
+  %s/config.yaml     defaults (seeded with style: dark on first run)
+  %s/themes/*.yaml   theme packs (dark.yaml + light.yaml seeded on first run)
+`, envOr("GLOWLLAMA_STYLE", "dark"), envOr("OLLAMA_HOST", "http://localhost:11434"), cfgDirHelp(), cfgDirHelp())
+}
+
+func cfgDirHelp() string {
+	dir, err := config.Dir()
+	if err != nil {
+		return "$CONFIG/glowllama"
+	}
+	return dir
 }
 
 func newClient(cfg Config) (*ollama.Client, error) {

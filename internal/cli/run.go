@@ -7,8 +7,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/geneni/glowllama/internal/ollama"
-	"github.com/geneni/glowllama/internal/render"
+	"github.com/geneni/glowllama/ollama"
+	"github.com/geneni/glowllama/render"
 	"github.com/geneni/glowllama/internal/ui"
 )
 

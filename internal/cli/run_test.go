@@ -3,7 +3,7 @@ package cli
 import (
 	"testing"
 
-	"github.com/geneni/glowllama/internal/ollama"
+	"github.com/geneni/glowllama/ollama"
 )
 
 func TestParseRunArgs(t *testing.T) {

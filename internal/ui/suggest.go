@@ -4,11 +4,7 @@ import (
 	"strings"
 )
 
-type suggestion struct {
-	Completion string // text inserted on Tab
-	Display    string // list text (usage hint); falls back to Completion
-	Label      string // short description
-}
+type suggestion = Suggestion
 
 type suggestEntry struct {
 	token string // completed token
@@ -23,141 +19,46 @@ func (e suggestEntry) display() string {
 	return e.token
 }
 
-var topLevelCommands = []suggestEntry{
-	{"/help", "/help [topic]", "Show command list"},
-	{"/?", "/?", "Show command list"},
-	{"/clear", "/clear", "Clear session context"},
-	{"/show", "/show [topic]", "Show model metadata"},
-	{"/load", "/load [model]", "Switch model and clear chat"},
-	{"/save", "/save [name]", "Create derived Ollama model"},
-	{"/set", "/set [option]", "Session options"},
-	{"/bye", "/bye", "Exit"},
-	{"/exit", "/exit", "Exit"},
-	{"/quit", "/quit", "Exit"},
-	{"/c", "/c", "Copy last assistant reply"},
-	{"/copy", "/copy", "Copy last assistant reply"},
-	{"/y", "/y [n]", "Copy last or nth code fence"},
-}
-
-// commands that must take args before they can run (Enter drills into next suggestions).
-var suggestRequiresArgs = map[string]bool{
-	"/show": true,
-	"/load": true,
-	"/save": true,
-	"/set":  true,
-}
-
-var showTopics = []suggestEntry{
-	{"info", "info", "Model details"},
-	{"license", "license", "License text"},
-	{"modelfile", "modelfile", "Modelfile"},
-	{"parameters", "parameters", "Parameters"},
-	{"system", "system", "System message"},
-	{"template", "template", "Prompt template"},
-}
-
-var setTopics = []suggestEntry{
-	{"parameter", "parameter [name] [value]", "Set model parameter"},
-	{"system", "system [message]", "Set system message"},
-	{"history", "history", "Keep chat history"},
-	{"nohistory", "nohistory", "Stateless turns"},
-	{"wordwrap", "wordwrap", "Enable wrap"},
-	{"nowordwrap", "nowordwrap", "Disable wrap"},
-	{"format", "format json", "Enable JSON format"},
-	{"noformat", "noformat", "Disable format"},
-	{"verbose", "verbose", "Show tok/s"},
-	{"quiet", "quiet", "Hide tok/s"},
-	{"think", "think [level]", "Enable thinking"},
-	{"nothink", "nothink", "Disable thinking"},
-}
-
-var helpTopics = []suggestEntry{
-	{"shortcuts", "shortcuts", "Keybindings"},
-}
-
 const maxSuggestVisible = 6
 
 // slashSuggestions returns filtered completions for the current input line.
-func slashSuggestions(input string, models []string) []suggestion {
+func slashSuggestions(reg *commandRegistry, input string, models []string) []suggestion {
 	if input == "" || !strings.HasPrefix(input, "/") || strings.Contains(input, "\n") {
 		return nil
+	}
+	if reg == nil {
+		reg = newCommandRegistry(nil)
 	}
 
 	fields := strings.Fields(input)
 	hasTrailingSpace := len(input) > 0 && input[len(input)-1] == ' '
 
 	if len(fields) == 0 {
-		return filterEntries(topLevelCommands, "/")
+		return filterSuggestions(reg.topLevelEntries(), "/")
 	}
 
 	cmd := strings.ToLower(fields[0])
 
 	if len(fields) == 1 && !hasTrailingSpace {
-		return filterEntries(topLevelCommands, fields[0])
+		return filterSuggestions(reg.topLevelEntries(), fields[0])
 	}
 
-	prefix := ""
-	if len(fields) >= 2 && !hasTrailingSpace {
-		prefix = fields[len(fields)-1]
-	}
-
-	switch cmd {
-	case "/show":
-		if len(fields) > 2 || (len(fields) == 2 && hasTrailingSpace) {
-			return nil
-		}
-		return filterEntries(showTopics, prefix)
-	case "/set":
-		if len(fields) > 2 || (len(fields) == 2 && hasTrailingSpace) {
-			return nil
-		}
-		return filterEntries(setTopics, prefix)
-	case "/help", "/?":
-		if len(fields) > 2 || (len(fields) == 2 && hasTrailingSpace) {
-			return nil
-		}
-		return filterEntries(helpTopics, prefix)
-	case "/load":
-		if len(fields) > 2 || (len(fields) == 2 && hasTrailingSpace) {
-			return nil
-		}
-		return filterModelEntries(models, prefix)
-	default:
+	c, ok := reg.lookup(cmd)
+	if !ok || c.Suggest == nil {
 		return nil
 	}
+
+	// One nested suggestion level: stop once a full arg is chosen.
+	if len(fields) > 2 || (len(fields) == 2 && hasTrailingSpace) {
+		return nil
+	}
+
+	args := fields[1:]
+	return c.Suggest(args, models)
 }
 
-func filterEntries(entries []suggestEntry, prefix string) []suggestion {
-	prefix = strings.ToLower(prefix)
-	var out []suggestion
-	for _, e := range entries {
-		if prefix == "" || strings.HasPrefix(strings.ToLower(e.token), prefix) {
-			out = append(out, suggestion{
-				Completion: e.token,
-				Display:    e.display(),
-				Label:      e.label,
-			})
-		}
-	}
-	return out
-}
-
-func filterModelEntries(models []string, prefix string) []suggestion {
-	prefix = strings.ToLower(prefix)
-	var out []suggestion
-	for _, name := range models {
-		if name == "" {
-			continue
-		}
-		if prefix == "" || strings.HasPrefix(strings.ToLower(name), prefix) {
-			out = append(out, suggestion{
-				Completion: name,
-				Display:    name,
-				Label:      "Local model",
-			})
-		}
-	}
-	return out
+func filterSuggestions(entries []suggestEntry, prefix string) []suggestion {
+	return suggestionsFromEntries(entries, prefix)
 }
 
 // applySuggestion replaces the current token (or appends after a trailing space).

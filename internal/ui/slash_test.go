@@ -9,7 +9,7 @@ import (
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/geneni/glowllama/internal/ollama"
+	"github.com/geneni/glowllama/ollama"
 )
 
 func TestSlashClear(t *testing.T) {

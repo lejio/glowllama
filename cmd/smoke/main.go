@@ -7,8 +7,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/geneni/glowllama/internal/ollama"
-	"github.com/geneni/glowllama/internal/render"
+	"github.com/geneni/glowllama/ollama"
+	"github.com/geneni/glowllama/render"
 )
 
 func main() {
