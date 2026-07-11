@@ -51,9 +51,9 @@ Manual smoke against local Ollama (not CI):
 go run ./cmd/smoke/
 ```
 
-- Unit: client (`httptest`, eval stats, show/create/options), render stabilize/throttle/full-width fences, UI token/done/cancel/tok/s, slash (`/clear`, `/set`, unknown `/foo`, `/load`).
+- Unit: client (`httptest`, eval stats, show/create/options, prompt_eval_count), render stabilize/throttle/full-width fences, UI token/done/cancel/tok/s, slash (`/clear`, `/set`, unknown `/foo`, `/load`), multiline `"""`, context meter (`num_ctx` resolve, ring).
 - Manual smoke: `cmd/smoke` streams from a local model and Glamour-renders the result.
-- UX: status shows live + final tok/s (unless `/set quiet`); `/c`/`/copy` copies last reply; `/y` / `/y n` copies a code fence; `/save` creates an Ollama model via `/api/create`. Native drag-select works because mouse capture is off. Code fences are split out and padded to wrap width so the panel background is continuous.
+- UX: single-line input with `"""` multiline; footer is `/help to see all the commands`; header shows context ring (`used/max`); status shows live + final tok/s (unless `/set quiet`); `/c`/`/y` copy helpers; `/save` creates an Ollama model via `/api/create`. Native drag-select works because mouse capture is off. Code fences are split out and padded to wrap width so the panel background is continuous.
 
 ## Style
 

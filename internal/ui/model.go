@@ -25,16 +25,18 @@ var (
 	errStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
 	helpStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
 	statusStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
+	ruleStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("238"))
 )
 
 // streamEvent is one unit from the Ollama stream goroutine.
 type streamEvent struct {
-	token        string
-	done         bool
-	err          error
-	evalCount    int
-	evalDuration int64
-	tokensPerSec float64
+	token           string
+	done            bool
+	err             error
+	promptEvalCount int
+	evalCount       int
+	evalDuration    int64
+	tokensPerSec    float64
 }
 
 // Config holds startup options for the chat TUI.
@@ -68,9 +70,19 @@ type Model struct {
 	streamCancel context.CancelFunc
 	events       <-chan streamEvent
 
-	streamStart   time.Time
-	approxTokens  int
+	streamStart    time.Time
+	approxTokens   int
 	lastToksPerSec float64
+
+	ctxUsed int // prompt_eval_count + eval_count from last turn
+	ctxMax  int // effective num_ctx
+
+	multiline bool
+
+	// Submitted prompt/command recall (← older, → newer).
+	inputHist []string
+	histIdx   int // -1 = editing live draft
+	histDraft string
 
 	width   int
 	height  int
@@ -99,11 +111,11 @@ func New(cfg Config) (*Model, error) {
 	}
 
 	ta := textarea.New()
-	ta.Placeholder = "Ask anything… (/? help · /c copy · Esc quit)"
+	ta.Placeholder = "Ask anything… (/help for commands)"
 	ta.Focus()
 	ta.Prompt = "❯ "
 	ta.CharLimit = 0
-	ta.SetHeight(3)
+	ta.SetHeight(1)
 	ta.ShowLineNumbers = false
 	ta.KeyMap.InsertNewline.SetEnabled(false)
 
@@ -111,15 +123,18 @@ func New(cfg Config) (*Model, error) {
 	sp.Spinner = spinner.Dot
 	sp.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("212"))
 
-	return &Model{
+	m := &Model{
 		cfg:      cfg,
 		client:   client,
 		renderer: renderer,
 		textarea: ta,
 		spinner:  sp,
 		session:  newSession(),
+		histIdx:  -1,
 		status:   fmt.Sprintf("model %s · ready", cfg.Model),
-	}, nil
+	}
+	m.fetchAndRefreshContextMax()
+	return m, nil
 }
 
 // Init implements tea.Model.
@@ -135,20 +150,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-		headerHeight := 2
-		footerHeight := 6
-		viewportHeight := msg.Height - headerHeight - footerHeight
-		if viewportHeight < 3 {
-			viewportHeight = 3
-		}
-		if !m.ready {
-			m.viewport = viewport.New(msg.Width, viewportHeight)
-			m.viewport.SetContent(m.welcome())
-			m.ready = true
-		} else {
-			m.viewport.Width = msg.Width
-			m.viewport.Height = viewportHeight
-		}
+		m.layoutViewport()
 		m.textarea.SetWidth(msg.Width - 2)
 		_ = m.renderer.SetWidth(m.cfg.Style, m.renderWidth())
 		m.refreshViewport(true)
@@ -168,25 +170,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case tea.KeyCtrlJ:
 			m.textarea.InsertString("\n")
+			m.syncTextareaHeight()
 			return m, nil
+		case tea.KeyLeft:
+			if !m.streaming {
+				m.recallInput(-1)
+				return m, nil
+			}
+		case tea.KeyRight:
+			if !m.streaming {
+				m.recallInput(1)
+				return m, nil
+			}
 		case tea.KeyEnter:
 			if m.streaming {
 				return m, nil
 			}
-			prompt := strings.TrimSpace(m.textarea.Value())
-			if prompt == "" {
-				return m, nil
-			}
-			if strings.HasPrefix(prompt, "/") {
-				handled, quit := m.handleSlash(prompt)
-				if quit {
-					return m, tea.Quit
-				}
-				if handled {
-					return m, nil
-				}
-			}
-			return m.startPrompt(prompt)
+			return m.handleEnter()
 		}
 
 	case spinner.TickMsg:
@@ -205,12 +205,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, waitStreamEvent(m.events), m.spinner.Tick)
 
 	case streamDoneMsg:
-		m.finalizeStream()
+		m.finalizeStream(msg.EvalCount)
 		m.streaming = false
 		m.streamCancel = nil
 		m.events = nil
 		if msg.TokensPerSec > 0 {
 			m.lastToksPerSec = msg.TokensPerSec
+		}
+		if msg.PromptEvalCount > 0 || msg.EvalCount > 0 {
+			m.ctxUsed = msg.PromptEvalCount + msg.EvalCount
 		}
 		m.status = m.readyStatus()
 		m.approxTokens = 0
@@ -218,7 +221,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case streamCancelMsg:
 		if m.streamRaw != "" {
-			m.finalizeStream()
+			m.finalizeStream(0)
 		}
 		m.streaming = false
 		m.streamRaw = ""
@@ -235,7 +238,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.approxTokens = 0
 		m.showErr = msg.Err.Error()
 		if m.streamRaw != "" {
-			m.finalizeStream()
+			m.finalizeStream(0)
 		} else {
 			m.streamRaw = ""
 		}
@@ -247,6 +250,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		var cmd tea.Cmd
 		m.textarea, cmd = m.textarea.Update(msg)
 		cmds = append(cmds, cmd)
+		m.syncTextareaHeight()
 	}
 
 	var cmd tea.Cmd
@@ -263,6 +267,9 @@ func (m Model) View() string {
 	}
 	var b strings.Builder
 	b.WriteString(titleStyle.Render("glowllama") + "  " + statusStyle.Render(m.cfg.Model))
+	if meter := m.contextMeterView(); meter != "" {
+		b.WriteString("  " + meter)
+	}
 	b.WriteString("\n")
 	b.WriteString(m.viewport.View())
 	b.WriteString("\n")
@@ -271,7 +278,7 @@ func (m Model) View() string {
 	}
 	b.WriteString(m.textarea.View())
 	b.WriteString("\n")
-	b.WriteString(helpStyle.Render("enter send · /? help · /c copy · /y [n] code · pgup/pgdn · esc quit"))
+	b.WriteString(helpStyle.Render("/help to see all the commands"))
 	if m.status != "" {
 		b.WriteString("\n")
 		b.WriteString(statusStyle.Render(m.status))
@@ -281,7 +288,7 @@ func (m Model) View() string {
 
 func (m Model) welcome() string {
 	return helpStyle.Render(fmt.Sprintf(
-		"Connected to Ollama · chatting with %s\nMarkdown streams live via Glamour (Glow's renderer).\nType /? for commands · /c copies last reply · /y [n] copies a code block.\n",
+		"Connected to Ollama · chatting with %s\nMarkdown streams live via Glamour (Glow's renderer).\nType /help for commands · \"\"\" … \"\"\" for multiline.\n",
 		m.cfg.Model,
 	))
 }
@@ -301,10 +308,12 @@ func (m *Model) streamingStatus() string {
 
 func (m *Model) startPrompt(prompt string) (tea.Model, tea.Cmd) {
 	m.showErr = ""
+	m.multiline = false
 	m.textarea.Reset()
+	m.syncTextareaHeight()
 	m.history = append(m.history, ollama.Message{Role: "user", Content: prompt})
 
-	userBlock := userStyle.Render("You") + "\n" + prompt + "\n\n"
+	userBlock := m.roleHeader("You", userStyle, estimateTokens(prompt), true) + prompt + "\n\n"
 	m.transcript += userBlock
 
 	m.streaming = true
@@ -333,7 +342,154 @@ func (m *Model) startPrompt(prompt string) (tea.Model, tea.Cmd) {
 
 	go runStream(ctx, client, model, msgs, opts, ch)
 
-	return m, tea.Batch(m.spinner.Tick, waitStreamEvent(ch))
+	return *m, tea.Batch(m.spinner.Tick, waitStreamEvent(ch))
+}
+
+func (m *Model) handleEnter() (tea.Model, tea.Cmd) {
+	raw := m.textarea.Value()
+
+	if m.multiline {
+		if before, ok := strings.CutSuffix(raw, `"""`); ok {
+			m.multiline = false
+			prompt := strings.TrimRight(before, "\r\n")
+			m.textarea.Reset()
+			m.syncTextareaHeight()
+			m.status = m.readyStatus()
+			if strings.TrimSpace(prompt) == "" {
+				return *m, nil
+			}
+			return m.dispatchPrompt(prompt)
+		}
+		m.textarea.InsertString("\n")
+		m.syncTextareaHeight()
+		m.status = `multiline · """ to end`
+		return *m, nil
+	}
+
+	trimmed := strings.TrimSpace(raw)
+	if strings.HasPrefix(trimmed, `"""`) {
+		rest := strings.TrimPrefix(trimmed, `"""`)
+		if body, ok := strings.CutSuffix(rest, `"""`); ok {
+			m.textarea.Reset()
+			m.syncTextareaHeight()
+			if strings.TrimSpace(body) == "" {
+				return *m, nil
+			}
+			return m.dispatchPrompt(body)
+		}
+		m.multiline = true
+		m.textarea.SetValue(rest)
+		m.syncTextareaHeight()
+		m.status = `multiline · """ to end`
+		return *m, nil
+	}
+
+	if trimmed == "" {
+		return *m, nil
+	}
+	return m.dispatchPrompt(trimmed)
+}
+
+func (m *Model) dispatchPrompt(prompt string) (tea.Model, tea.Cmd) {
+	m.pushInputHistory(prompt)
+	if strings.HasPrefix(prompt, "/") {
+		handled, quit := m.handleSlash(prompt)
+		if quit {
+			return *m, tea.Quit
+		}
+		if handled {
+			m.syncTextareaHeight()
+			return *m, nil
+		}
+	}
+	return m.startPrompt(prompt)
+}
+
+func (m *Model) pushInputHistory(prompt string) {
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		return
+	}
+	if n := len(m.inputHist); n > 0 && m.inputHist[n-1] == prompt {
+		m.histIdx = -1
+		m.histDraft = ""
+		return
+	}
+	m.inputHist = append(m.inputHist, prompt)
+	m.histIdx = -1
+	m.histDraft = ""
+}
+
+// recallInput steps through submitted prompts: delta -1 = older, +1 = newer.
+func (m *Model) recallInput(delta int) {
+	if len(m.inputHist) == 0 {
+		return
+	}
+	if m.histIdx < 0 {
+		if delta < 0 {
+			m.histDraft = m.textarea.Value()
+			m.histIdx = len(m.inputHist) - 1
+		} else {
+			return
+		}
+	} else {
+		next := m.histIdx + delta
+		if next < 0 {
+			return
+		}
+		if next >= len(m.inputHist) {
+			m.histIdx = -1
+			m.textarea.SetValue(m.histDraft)
+			m.syncTextareaHeight()
+			return
+		}
+		m.histIdx = next
+	}
+	m.textarea.SetValue(m.inputHist[m.histIdx])
+	m.syncTextareaHeight()
+}
+
+func (m *Model) layoutViewport() {
+	headerHeight := 2
+	inputH := m.textarea.Height()
+	if inputH < 1 {
+		inputH = 1
+	}
+	footerHeight := inputH + 3 // textarea + help + status
+	if m.showErr != "" {
+		footerHeight++
+	}
+	viewportHeight := m.height - headerHeight - footerHeight
+	if viewportHeight < 3 {
+		viewportHeight = 3
+	}
+	if !m.ready {
+		m.viewport = viewport.New(m.width, viewportHeight)
+		m.viewport.SetContent(m.welcome())
+		m.ready = true
+	} else {
+		m.viewport.Width = m.width
+		m.viewport.Height = viewportHeight
+	}
+}
+
+func (m *Model) syncTextareaHeight() {
+	lines := strings.Count(m.textarea.Value(), "\n") + 1
+	if m.multiline && lines < 2 {
+		lines = 2
+	}
+	if lines < 1 {
+		lines = 1
+	}
+	if lines > 8 {
+		lines = 8
+	}
+	if m.textarea.Height() != lines {
+		m.textarea.SetHeight(lines)
+		if m.ready && m.height > 0 {
+			m.layoutViewport()
+		}
+	}
 }
 
 func (m *Model) messagesForChat() []ollama.Message {
@@ -411,10 +567,11 @@ func runStream(ctx context.Context, client *ollama.Client, model string, msgs []
 		if chunk.Done {
 			select {
 			case ch <- streamEvent{
-				done:         true,
-				evalCount:    chunk.EvalCount,
-				evalDuration: chunk.EvalDuration,
-				tokensPerSec: chunk.TokensPerSecond(),
+				done:            true,
+				promptEvalCount: chunk.PromptEvalCount,
+				evalCount:       chunk.EvalCount,
+				evalDuration:    chunk.EvalDuration,
+				tokensPerSec:    chunk.TokensPerSecond(),
 			}:
 			case <-ctx.Done():
 				return ctx.Err()
@@ -454,9 +611,10 @@ func waitStreamEvent(ch <-chan streamEvent) tea.Cmd {
 		}
 		if ev.done {
 			return streamDoneMsg{
-				EvalCount:    ev.evalCount,
-				EvalDuration: ev.evalDuration,
-				TokensPerSec: ev.tokensPerSec,
+				PromptEvalCount: ev.promptEvalCount,
+				EvalCount:       ev.evalCount,
+				EvalDuration:    ev.evalDuration,
+				TokensPerSec:    ev.tokensPerSec,
 			}
 		}
 		return streamTokenMsg{Content: ev.token}
@@ -469,7 +627,7 @@ func (m *Model) cancelStream() {
 	}
 }
 
-func (m *Model) finalizeStream() {
+func (m *Model) finalizeStream(evalCount int) {
 	content := m.streamRaw
 	if content != "" {
 		m.history = append(m.history, ollama.Message{Role: "assistant", Content: content})
@@ -477,17 +635,56 @@ func (m *Model) finalizeStream() {
 		if err != nil {
 			rendered = content
 		}
-		m.transcript += asstStyle.Render("Assistant") + "\n" + rendered + "\n\n"
+		toks := evalCount
+		approx := false
+		if toks <= 0 {
+			toks = estimateTokens(content)
+			approx = true
+		}
+		m.transcript += m.roleHeader("Assistant", asstStyle, toks, approx) + rendered + "\n\n"
 	}
 	m.streamRaw = ""
 	m.streaming = false
+}
+
+func (m *Model) roleHeader(label string, style lipgloss.Style, tokens int, approx bool) string {
+	line := style.Render(label)
+	if tokens > 0 {
+		suffix := fmt.Sprintf(" · %d tok", tokens)
+		if approx {
+			suffix = fmt.Sprintf(" · ~%d tok", tokens)
+		}
+		line += statusStyle.Render(suffix)
+	}
+	return line + "\n" + m.horizontalRule() + "\n"
+}
+
+func (m *Model) horizontalRule() string {
+	w := m.width - 2
+	if w < 8 {
+		w = 40
+	}
+	if w > 80 {
+		w = 80
+	}
+	return ruleStyle.Render(strings.Repeat("─", w))
+}
+
+// estimateTokens is a rough char-based estimate when Ollama has not reported counts yet.
+func estimateTokens(s string) int {
+	n := utf8.RuneCountInString(s)
+	if n == 0 {
+		return 0
+	}
+	return (n + 3) / 4
 }
 
 func (m *Model) refreshViewport(force bool) {
 	var body strings.Builder
 	body.WriteString(m.transcript)
 	if m.streaming || m.streamRaw != "" {
-		body.WriteString(asstStyle.Render("Assistant") + "\n")
+		toks := estimateTokens(m.streamRaw)
+		body.WriteString(m.roleHeader("Assistant", asstStyle, toks, true))
 		if m.streamRaw == "" {
 			body.WriteString(statusStyle.Render("…"))
 		} else {
@@ -529,13 +726,13 @@ func (m *Model) ApplyToken(content string) {
 
 // ApplyDone is used by tests to finalize a stream.
 func (m *Model) ApplyDone() {
-	m.finalizeStream()
+	m.finalizeStream(0)
 }
 
 // ApplyCancel is used by tests to clear streaming state after cancel.
 func (m *Model) ApplyCancel() {
 	if m.streamRaw != "" {
-		m.finalizeStream()
+		m.finalizeStream(0)
 	}
 	m.streaming = false
 	m.streamRaw = ""
@@ -567,3 +764,15 @@ func (m *Model) Transcript() string { return m.transcript }
 
 // Status returns the current status line text.
 func (m *Model) Status() string { return m.status }
+
+// CtxUsed returns last reported context tokens used.
+func (m *Model) CtxUsed() int { return m.ctxUsed }
+
+// CtxMax returns the effective context window size.
+func (m *Model) CtxMax() int { return m.ctxMax }
+
+// Multiline reports whether """ multiline input mode is active.
+func (m *Model) Multiline() bool { return m.multiline }
+
+// FooterHint returns the condensed help footer text.
+func FooterHint() string { return "/help to see all the commands" }

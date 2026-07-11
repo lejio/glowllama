@@ -28,8 +28,9 @@ type Chunk struct {
 	Done    bool    `json:"done"`
 	Error   string  `json:"error,omitempty"`
 
-	EvalCount    int   `json:"eval_count,omitempty"`
-	EvalDuration int64 `json:"eval_duration,omitempty"`
+	PromptEvalCount int   `json:"prompt_eval_count,omitempty"`
+	EvalCount       int   `json:"eval_count,omitempty"`
+	EvalDuration    int64 `json:"eval_duration,omitempty"`
 }
 
 // TokensPerSecond returns Ollama's reported generation rate, or 0 if unavailable.

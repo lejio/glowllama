@@ -18,11 +18,15 @@ func newTestModel(t *testing.T) *Model {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ta := textarea.New()
+	ta.SetHeight(1)
 	return &Model{
 		cfg:      Config{Model: "test"},
 		renderer: r,
 		history:  nil,
 		session:  newSession(),
+		textarea: ta,
+		histIdx:  -1,
 	}
 }
 
@@ -251,6 +255,90 @@ func TestBareCYDoesNotCopy(t *testing.T) {
 	}
 }
 
+func TestRoleHeaderIncludesRule(t *testing.T) {
+	m := newTestModel(t)
+	m.width = 40
+	h := m.roleHeader("You", userStyle, 12, true)
+	if !strings.Contains(h, "You") {
+		t.Fatalf("missing label: %q", h)
+	}
+	if !strings.Contains(h, "─") {
+		t.Fatalf("missing rule: %q", h)
+	}
+	if !strings.Contains(h, "~12 tok") {
+		t.Fatalf("missing token count: %q", h)
+	}
+}
+
+func TestEstimateTokens(t *testing.T) {
+	if estimateTokens("") != 0 {
+		t.Fatal("empty")
+	}
+	if estimateTokens("abcd") != 1 {
+		t.Fatalf("got %d", estimateTokens("abcd"))
+	}
+	if estimateTokens("abcdefgh") != 2 {
+		t.Fatalf("got %d", estimateTokens("abcdefgh"))
+	}
+}
+
+func TestAssistantHeaderUsesEvalCount(t *testing.T) {
+	m := newTestModel(t)
+	m.ready = true
+	m.width = 40
+	m.streaming = true
+	m.streamRaw = "Hello world"
+	updated, _ := m.Update(streamDoneMsg{EvalCount: 42, PromptEvalCount: 10})
+	um := updated.(Model)
+	if !strings.Contains(um.Transcript(), "42 tok") {
+		t.Fatalf("transcript = %q", um.Transcript())
+	}
+	if strings.Contains(um.Transcript(), "~42") {
+		t.Fatal("exact eval_count should not be marked approximate")
+	}
+}
+
+func TestRecallInputHistory(t *testing.T) {
+	m := newTestModel(t)
+	m.pushInputHistory("first")
+	m.pushInputHistory("second")
+	m.textarea.SetValue("draft")
+	m.recallInput(-1)
+	if m.textarea.Value() != "second" {
+		t.Fatalf("got %q", m.textarea.Value())
+	}
+	m.recallInput(-1)
+	if m.textarea.Value() != "first" {
+		t.Fatalf("got %q", m.textarea.Value())
+	}
+	m.recallInput(1)
+	if m.textarea.Value() != "second" {
+		t.Fatalf("got %q", m.textarea.Value())
+	}
+	m.recallInput(1)
+	if m.textarea.Value() != "draft" {
+		t.Fatalf("restored draft = %q", m.textarea.Value())
+	}
+}
+
+func TestRecallInputViaKeys(t *testing.T) {
+	m := newTestModel(t)
+	m.ready = true
+	m.pushInputHistory("hello")
+	m.textarea.SetValue("")
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	um := updated.(Model)
+	if um.textarea.Value() != "hello" {
+		t.Fatalf("left = %q", um.textarea.Value())
+	}
+	updated, _ = um.Update(tea.KeyMsg{Type: tea.KeyRight})
+	um = updated.(Model)
+	if um.textarea.Value() != "" {
+		t.Fatalf("right = %q", um.textarea.Value())
+	}
+}
+
 type errTest string
 
 func (e errTest) Error() string { return string(e) }
+

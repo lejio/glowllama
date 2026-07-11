@@ -125,7 +125,7 @@ func TestStreamChatEvalStats(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/x-ndjson")
 		_, _ = w.Write([]byte(`{"message":{"role":"assistant","content":"Hi"},"done":false}` + "\n"))
-		_, _ = w.Write([]byte(`{"message":{"role":"assistant","content":""},"done":true,"eval_count":100,"eval_duration":2000000000}` + "\n"))
+		_, _ = w.Write([]byte(`{"message":{"role":"assistant","content":""},"done":true,"prompt_eval_count":50,"eval_count":100,"eval_duration":2000000000}` + "\n"))
 	}))
 	defer srv.Close()
 
@@ -138,7 +138,7 @@ func TestStreamChatEvalStats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if last.EvalCount != 100 || last.EvalDuration != 2000000000 {
+	if last.PromptEvalCount != 50 || last.EvalCount != 100 || last.EvalDuration != 2000000000 {
 		t.Fatalf("stats = %+v", last)
 	}
 	tps := last.TokensPerSecond()

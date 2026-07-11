@@ -42,20 +42,31 @@ glowllama -host http://127.0.0.1:11434 llama3.2
 
 | Key | Action |
 |-----|--------|
-| Enter | Send prompt or run a slash command |
-| Ctrl+J | Newline |
+| Enter | Send prompt or slash command; in `"""` multiline, newline (or submit when closing `"""`) |
+| `"""` … `"""` | Multiline prompt (start with `"""`, end with `"""`) |
+| ← / → | Previous / next submitted prompt or command |
+| Ctrl+J | Insert newline without sending |
 | PgUp / PgDn | Scroll transcript |
 | Ctrl+C | Cancel generation (or quit if idle) |
 | Esc / Ctrl+D | Quit (when idle) |
 
+The input is one line by default. The footer is just **`/help to see all the commands`**.
+
+### Context meter
+
+After each reply, the header shows a Unicode ring and `used/max` tokens:
+
+- **used** = Ollama `prompt_eval_count + eval_count` from the last turn
+- **max** = effective `num_ctx` (session `/set parameter num_ctx`, else Modelfile parameters from `/api/show`, else model `*.context_length`)
+
 ### Slash commands
 
-Ollama-compatible session commands (handled locally — never sent as chat text):
+Type `/help` in the TUI for the full list. Ollama-compatible session commands (handled locally — never sent as chat text):
 
 | Command | Action |
 |---------|--------|
-| `/?`, `/help` | Show command list |
-| `/? shortcuts` | Show glowllama keybindings |
+| `/help`, `/?` | Show command list |
+| `/help shortcuts` | Show keybindings |
 | `/clear` | Clear chat history and transcript (keeps system message) |
 | `/show <topic>` | Show model metadata (`info`, `license`, `modelfile`, `parameters`, `system`, `template`) |
 | `/load <model>` | Switch model and clear chat |

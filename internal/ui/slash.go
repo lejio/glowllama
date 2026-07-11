@@ -15,20 +15,25 @@ const (
 	usageShow      = "Available Commands:\n  /show info\n  /show license\n  /show modelfile\n  /show parameters\n  /show system\n  /show template"
 	usageSet       = "Available Commands:\n  /set parameter ...\n  /set system <string>\n  /set history\n  /set nohistory\n  /set wordwrap\n  /set nowordwrap\n  /set format json\n  /set noformat\n  /set verbose\n  /set quiet\n  /set think [level]\n  /set nothink"
 	usageParameter = "Available Commands:\n  /set parameter <name> <value>"
-	helpText       = `Available Commands:
-  /?            Show this help message
-  /? shortcuts  Show keybindings
-  /clear        Clear session context
-  /show         Show model information
-  /load <model> Load a model
-  /save <name>  Save the current session to a new model
-  /set          Set session options
-  /bye          Exit
-  /c, /copy     Copy last assistant reply
-  /y [n]        Copy last or nth code fence`
+	helpText = `Available Commands:
+  /help, /?           Show this help message
+  /help shortcuts     Show keybindings
+  /clear              Clear session context (keeps system message)
+  /show <topic>       Show model info (info, license, modelfile, parameters, system, template)
+  /load <model>       Switch model and clear chat
+  /save <name>        Create a derived Ollama model from this session
+  /set …              Session options (parameter, system, history, format, think, …)
+  /bye, /exit, /quit  Exit
+  /c, /copy           Copy last assistant reply
+  /y [n]              Copy last or nth code fence
+
+Multiline: type """ then Enter, paste or write, end with """ on its own (or same line).
+Context: header ring shows used/max tokens after each reply (prompt + generation vs num_ctx).`
 	shortcutsText = `Keybindings:
-  Enter         Send prompt or slash command
-  Ctrl+J        Newline in the prompt
+  Enter         Send prompt or slash command (or newline in """ multiline)
+  """ … """     Multiline prompt (Ollama-compatible)
+  ← / →         Previous / next submitted prompt or command
+  Ctrl+J        Insert newline without sending
   Ctrl+C        Cancel generation / quit if idle
   Esc           Quit (when not generating)
   PgUp / PgDn   Scroll the transcript`
@@ -104,7 +109,7 @@ func (m *Model) handleSlash(prompt string) (handled bool, quit bool) {
 		return true, false
 
 	default:
-		m.appendNotice(fmt.Sprintf("Unknown command '%s'. Type /? for help", cmd))
+		m.appendNotice(fmt.Sprintf("Unknown command '%s'. Type /help for help", cmd))
 		return true, false
 	}
 }
@@ -112,6 +117,7 @@ func (m *Model) handleSlash(prompt string) (handled bool, quit bool) {
 func (m *Model) clearSession() {
 	m.history = nil
 	m.transcript = ""
+	m.ctxUsed = 0
 	if m.session.System != "" {
 		m.history = []ollama.Message{{Role: "system", Content: m.session.System}}
 	}
@@ -192,7 +198,8 @@ func (m *Model) cmdLoad(args []string) {
 	name := args[0]
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if _, err := m.client.Show(ctx, name); err != nil {
+	info, err := m.client.Show(ctx, name)
+	if err != nil {
 		m.showErr = err.Error()
 		m.status = "load failed"
 		return
@@ -200,9 +207,11 @@ func (m *Model) cmdLoad(args []string) {
 	m.cfg.Model = name
 	m.history = nil
 	m.transcript = ""
+	m.ctxUsed = 0
 	if m.session.System != "" {
 		m.history = []ollama.Message{{Role: "system", Content: m.session.System}}
 	}
+	m.refreshContextMax(info)
 	m.appendNotice(fmt.Sprintf("Loaded %s", name))
 	m.status = fmt.Sprintf("model %s · ready", name)
 }
@@ -248,6 +257,11 @@ func (m *Model) cmdSet(args []string) {
 			m.session.Options = map[string]any{}
 		}
 		m.session.Options[name] = val
+		if name == "num_ctx" {
+			if n := numCtxFromOptions(m.session.Options); n > 0 {
+				m.ctxMax = n
+			}
+		}
 		m.appendNotice(fmt.Sprintf("Set parameter '%s' to '%v'", name, val))
 		m.status = "parameter set"
 
