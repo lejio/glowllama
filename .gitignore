@@ -12,3 +12,7 @@
 .idea/
 .vscode/
 *.swp
+
+EXTENSION.md
+THEME.md
+CONFIG.md

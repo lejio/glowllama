@@ -1,6 +1,13 @@
+// Package render turns assistant markdown into terminal ANSI.
+//
+// Prose goes through Glamour; fenced code blocks are split out and drawn as
+// full-width Chroma panels (see codepanel.go). Streaming UIs should prefer
+// RenderThrottled (~30ms) so large models do not re-render on every token.
+// Theme packs are YAML under the user themes directory; see THEME.md.
 package render
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -10,30 +17,39 @@ import (
 	"github.com/charmbracelet/glamour/styles"
 )
 
+// defaultThrottle matches AGENTS.md: re-render streaming markdown at most
+// about every 30ms to keep CPU reasonable on large models.
 const defaultThrottle = 30 * time.Millisecond
 
 // Markdown renders markdown to ANSI using Glamour for prose and full-width
-// Chroma panels for fenced code blocks.
+// Chroma panels for fenced code blocks. Methods are safe for concurrent use
+// via an internal mutex (TUI stream + resize share one instance).
 type Markdown struct {
-	renderer  *glamour.TermRenderer
-	style     string
-	width     int
-	bg        string
-	theme     string
-	styleCfg  ansi.StyleConfig
-	mu        sync.Mutex
-	last      time.Time
-	throttle  time.Duration
+	renderer *glamour.TermRenderer
+	style    string
+	width    int
+	bg       string // code panel background (#RRGGBB)
+	theme    string // Chroma style registry name
+	styleCfg ansi.StyleConfig
+	mu       sync.Mutex
+	last     time.Time
+	throttle time.Duration
 }
 
 // Options configure a Markdown renderer.
 type Options struct {
-	Style    string // auto, dark, light, or a style name
-	Width    int
+	// Style is a registered theme name (dark, light, nord, …). Empty or "auto"
+	// resolves to "dark".
+	Style string
+	// Width is the Glamour word-wrap / panel pad width in cells.
+	Width int
+	// Throttle is the minimum interval between successful RenderThrottled calls.
+	// Zero or negative uses defaultThrottle.
 	Throttle time.Duration
 }
 
-// New creates a Glamour-backed renderer.
+// New creates a Glamour-backed renderer for the given theme and wrap width.
+// Themes must already be registered (CLI loads user themes before New).
 func New(opts Options) (*Markdown, error) {
 	style := opts.Style
 	if style == "" || style == "auto" {
@@ -48,8 +64,8 @@ func New(opts Options) (*Markdown, error) {
 		throttle = defaultThrottle
 	}
 
-	styleCfg := styleConfigFor(style)
-	r, err := newRenderer(style, width, styleCfg)
+	th := lookupTheme(style)
+	r, err := newRenderer(style, width, th.StyleConfig)
 	if err != nil {
 		return nil, err
 	}
@@ -57,45 +73,32 @@ func New(opts Options) (*Markdown, error) {
 		renderer: r,
 		style:    style,
 		width:    width,
-		bg:       codeBGForStyle(style),
-		theme:    chromaThemeName(style),
-		styleCfg: styleCfg,
+		bg:       th.CodeBG,
+		theme:    th.ChromaName,
+		styleCfg: th.StyleConfig,
 		throttle: throttle,
 	}, nil
 }
 
-func styleConfigFor(style string) ansi.StyleConfig {
-	switch style {
-	case "light":
-		return enhancedLightStyle()
-	default:
-		// dark and unknown named styles: use enhanced dark chroma for fences;
-		// Glamour stock path still used for prose when style is not dark/light.
-		if style == "dark" || style == "" {
-			return enhancedDarkStyle()
-		}
-		return enhancedDarkStyle()
-	}
-}
-
 func newRenderer(style string, width int, styleCfg ansi.StyleConfig) (*glamour.TermRenderer, error) {
-	opts := []glamour.TermRendererOption{
+	if !themeRegistered(style) {
+		names := ThemeNames()
+		if len(names) == 0 {
+			return nil, fmt.Errorf("unknown theme %q (no themes loaded; check themes dir)", style)
+		}
+		return nil, fmt.Errorf("unknown theme %q (available: %s)", style, strings.Join(names, ", "))
+	}
+	return glamour.NewTermRenderer(
 		glamour.WithWordWrap(width),
 		glamour.WithChromaFormatter("terminal16m"),
-	}
-	switch style {
-	case "dark", "":
-		opts = append(opts, glamour.WithStyles(styleCfg))
-	case "light":
-		opts = append(opts, glamour.WithStyles(styleCfg))
-	default:
-		opts = append(opts, glamour.WithStylePath(style))
-	}
-	return glamour.NewTermRenderer(opts...)
+		glamour.WithStyles(styleCfg),
+	)
 }
 
 func stringPtr(s string) *string { return &s }
 
+// applyCodeBackground paints the same panel BG onto Glamour's inline code and
+// every Chroma token style so fenced blocks do not flash mismatched cells.
 func applyCodeBackground(s *ansi.StyleConfig, bg string) {
 	bgPtr := stringPtr(bg)
 	s.CodeBlock.BackgroundColor = bgPtr
@@ -148,7 +151,9 @@ func enhancedLightStyle() ansi.StyleConfig {
 	return s
 }
 
-// Stabilize closes an open fenced code block so partial streams render cleanly.
+// Stabilize closes an open fenced code block so partial streams still parse as
+// a fence. Without this, Glamour treats unterminated ``` as prose and the
+// live preview flickers until the closing fence arrives.
 func Stabilize(md string) string {
 	if md == "" {
 		return md
@@ -203,6 +208,8 @@ func (m *Markdown) RenderThrottled(md string) (out string, ok bool, err error) {
 	return strings.TrimRight(rendered, "\n"), true, nil
 }
 
+// renderLocked splits fences from prose, renders each path separately, and
+// joins with newlines. Caller must hold m.mu.
 func (m *Markdown) renderLocked(md string) (string, error) {
 	segs := splitMarkdown(md)
 	if len(segs) == 0 {
@@ -242,8 +249,8 @@ func (m *Markdown) SetWidth(style string, width int) error {
 	if width <= 0 {
 		width = 80
 	}
-	styleCfg := styleConfigFor(style)
-	r, err := newRenderer(style, width, styleCfg)
+	th := lookupTheme(style)
+	r, err := newRenderer(style, width, th.StyleConfig)
 	if err != nil {
 		return err
 	}
@@ -252,8 +259,8 @@ func (m *Markdown) SetWidth(style string, width int) error {
 	m.renderer = r
 	m.style = style
 	m.width = width
-	m.bg = codeBGForStyle(style)
-	m.theme = chromaThemeName(style)
-	m.styleCfg = styleCfg
+	m.bg = th.CodeBG
+	m.theme = th.ChromaName
+	m.styleCfg = th.StyleConfig
 	return nil
 }

@@ -4,46 +4,22 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/geneni/glowllama/internal/ollama"
+	"github.com/geneni/glowllama/chat"
+	"github.com/geneni/glowllama/ollama"
 )
 
 const (
 	usageShow      = "Available Commands:\n  /show info\n  /show license\n  /show modelfile\n  /show parameters\n  /show system\n  /show template"
 	usageSet       = "Available Commands:\n  /set parameter ...\n  /set system <string>\n  /set history\n  /set nohistory\n  /set wordwrap\n  /set nowordwrap\n  /set format json\n  /set noformat\n  /set verbose\n  /set quiet\n  /set think [level]\n  /set nothink"
 	usageParameter = "Available Commands:\n  /set parameter <name> <value>"
-	helpText = `Available Commands:
-  /help, /?           Show this help message
-  /help shortcuts     Show keybindings
-  /clear              Clear session context (keeps system message)
-  /show <topic>       Show model info (info, license, modelfile, parameters, system, template)
-  /load <model>       Switch model and clear chat
-  /save <name>        Create a derived Ollama model from this session
-  /set …              Session options (parameter, system, history, format, think, …)
-  /bye, /exit, /quit  Exit
-  /c, /copy           Copy last assistant reply
-  /y [n]              Copy last or nth code fence
-
-Multiline: type """ then Enter, paste or write, end with """ on its own (or same line).
-Context: header ring shows used/max tokens after each reply (prompt + generation vs num_ctx).`
-	shortcutsText = `Keybindings:
-  Enter         Send / next suggestion page if args needed / newline in """ multiline
-  """ … """     Multiline prompt (Ollama-compatible)
-  Tab           Accept slash-command suggestion
-  ↑ / ↓         Cycle suggestions (prefills input)
-  Esc           Back one suggestion page
-  ← / →         Previous / next submitted prompt (when not suggesting)
-  Ctrl+J        Insert newline without sending
-  Ctrl+C        Cancel generation / quit if idle
-  Ctrl+D        Quit (when idle)
-  PgUp / PgDn   Scroll the transcript`
 )
 
-// handleSlash runs a leading slash command. Returns handled=true if the input
-// was a slash command (including unknown ones). quit=true means exit the TUI.
+// handleSlash runs a leading slash command. Returns handled=true for any input
+// that starts with "/" — including unknown commands — so the line is never
+// forwarded to the model as a user prompt. quit=true means exit the TUI.
 func (m *Model) handleSlash(prompt string) (handled bool, quit bool) {
 	fields := strings.Fields(prompt)
 	if len(fields) == 0 || !strings.HasPrefix(fields[0], "/") {
@@ -55,69 +31,21 @@ func (m *Model) handleSlash(prompt string) (handled bool, quit bool) {
 	m.showErr = ""
 	m.clearNotice()
 
-	switch cmd {
-	case "/?", "/help":
-		if len(args) == 1 && strings.EqualFold(args[0], "shortcuts") {
-			m.appendNotice(shortcutsText)
-		} else {
-			m.appendNotice(helpText)
-		}
-		return true, false
-
-	case "/bye", "/exit", "/quit":
-		return true, true
-
-	case "/clear":
-		m.clearSession()
-		return true, false
-
-	case "/show":
-		m.cmdShow(args)
-		return true, false
-
-	case "/load":
-		m.cmdLoad(args)
-		return true, false
-
-	case "/save":
-		m.cmdSave(args)
-		return true, false
-
-	case "/set":
-		m.cmdSet(args)
-		return true, false
-
-	case "/c", "/copy":
-		if len(args) != 0 {
-			m.setNotice("usage: /c")
-			return true, false
-		}
-		m.copyLastAssistant()
-		return true, false
-
-	case "/y":
-		if len(args) == 0 {
-			m.copyCodeBlock(0)
-			return true, false
-		}
-		if len(args) != 1 {
-			m.setNotice("usage: /y [n]")
-			return true, false
-		}
-		n, err := strconv.Atoi(args[0])
-		if err != nil || n < 1 {
-			m.setNotice("usage: /y [n]")
-			return true, false
-		}
-		m.copyCodeBlock(n)
-		return true, false
-
-	default:
+	if m.registry == nil {
+		m.registry = newCommandRegistry(nil)
+	}
+	c, ok := m.registry.lookup(cmd)
+	if !ok {
+		// Unknown /foo still counts as handled: notice only, no chat turn.
 		m.appendNotice(fmt.Sprintf("Unknown command '%s'. Type /help for help", cmd))
 		return true, false
 	}
+	res := c.Run(CommandCtx{m: m}, args)
+	return true, res.Quit
 }
 
+// clearSession drops chat history and the rendered transcript but keeps the
+// session system message (re-seeded into history when set).
 func (m *Model) clearSession() {
 	m.history = nil
 	m.transcript = ""
@@ -128,15 +56,23 @@ func (m *Model) clearSession() {
 	m.appendNotice("Cleared session context")
 }
 
+// cmdShow fetches /api/show for the current model and prints a topic
+// (info, license, modelfile, parameters, system, template).
 func (m *Model) cmdShow(args []string) {
 	if len(args) == 0 {
 		m.appendNotice(usageShow)
 		return
 	}
 	kind := strings.ToLower(args[0])
+	insp, ok := chat.AsInspector(m.client)
+	if !ok {
+		m.showErr = "provider does not support show"
+		m.setNotice("show failed")
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	info, err := m.client.Show(ctx, m.cfg.Model)
+	info, err := insp.Show(ctx, m.cfg.Model)
 	if err != nil {
 		m.showErr = err.Error()
 		m.setNotice("show failed")
@@ -194,15 +130,23 @@ func formatShowInfo(info *ollama.ShowResponse) string {
 	return strings.TrimRight(b.String(), "\n")
 }
 
+// cmdLoad switches the active model after verifying it via Show, then clears
+// the chat (system message is preserved when set).
 func (m *Model) cmdLoad(args []string) {
 	if len(args) != 1 {
 		m.appendNotice("usage: /load <model>")
 		return
 	}
 	name := args[0]
+	insp, ok := chat.AsInspector(m.client)
+	if !ok {
+		m.showErr = "provider does not support load/show"
+		m.setNotice("load failed")
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	info, err := m.client.Show(ctx, name)
+	info, err := insp.Show(ctx, name)
 	if err != nil {
 		m.showErr = err.Error()
 		m.setNotice("load failed")
@@ -222,6 +166,9 @@ func (m *Model) cmdLoad(args []string) {
 	m.status = m.readyStatus()
 }
 
+// cmdSave creates a derived Ollama model from this session via /api/create.
+// System-role history rows are omitted from the MESSAGE payload because the
+// system string is passed separately (CreateModel's SYSTEM field).
 func (m *Model) cmdSave(args []string) {
 	if len(args) != 1 {
 		m.appendNotice("usage: /save <name>")
@@ -237,7 +184,13 @@ func (m *Model) cmdSave(args []string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	if err := m.client.CreateModel(ctx, name, m.cfg.Model, m.session.System, msgs); err != nil {
+	fac, ok := chat.AsFactory(m.client)
+	if !ok {
+		m.showErr = "provider does not support save"
+		m.setNotice("save failed")
+		return
+	}
+	if err := fac.CreateModel(ctx, name, m.cfg.Model, m.session.System, msgs); err != nil {
 		m.showErr = err.Error()
 		m.setNotice("save failed")
 		return
@@ -246,6 +199,9 @@ func (m *Model) cmdSave(args []string) {
 	m.setNotice(fmt.Sprintf("saved %s", name))
 }
 
+// cmdSet applies session options (/set parameter, system, history, format,
+// think, …). Think accepts either a level string (/set think high) or a bare
+// boolean toggle (/set think); /set nothink clears the level and sets false.
 func (m *Model) cmdSet(args []string) {
 	if len(args) == 0 {
 		m.appendNotice(usageSet)
@@ -331,6 +287,8 @@ func (m *Model) cmdSet(args []string) {
 		m.setNotice("quiet")
 
 	case "think":
+		// Level and bool are mutually exclusive in the chat request:
+		// a level clears Think; a bare toggle clears ThinkLevel.
 		m.session.ThinkLevel = ""
 		if len(args) >= 2 {
 			m.session.ThinkLevel = args[1]
@@ -355,6 +313,8 @@ func (m *Model) cmdSet(args []string) {
 	}
 }
 
+// upsertSystemMessage replaces any existing system rows so history has at most
+// one leading system message matching session.System.
 func (m *Model) upsertSystemMessage(system string) {
 	filtered := m.history[:0]
 	for _, msg := range m.history {
@@ -374,6 +334,8 @@ func (m *Model) applyWordWrap() {
 	m.refreshViewport(true)
 }
 
+// renderWidth is the Glamour wrap width. WordWrap off uses a huge width so
+// soft-wrap is effectively disabled while hard line breaks in markdown remain.
 func (m *Model) renderWidth() int {
 	if !m.session.WordWrap {
 		return 100_000
@@ -407,24 +369,28 @@ func (m *Model) refreshModelLoaded() {
 	if m.client == nil {
 		return
 	}
+	run, ok := chat.AsRunning(m.client)
+	if !ok {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	ok, err := m.client.IsRunning(ctx, m.cfg.Model)
+	loaded, err := run.IsRunning(ctx, m.cfg.Model)
 	if err != nil {
 		return
 	}
-	m.modelLoaded = ok
+	m.modelLoaded = loaded
 }
 
 func (m *Model) appendNotice(text string) {
-	m.transcript += helpStyle.Render(text) + "\n\n"
+	m.transcript += m.styles.help.Render(text) + "\n\n"
 	if m.ready {
 		m.refreshViewport(true)
 	}
 }
 
 func (m *Model) appendShowOutput(text string) {
-	rendered := helpStyle.Render(text)
+	rendered := m.styles.help.Render(text)
 	if out, err := m.renderer.Render("```\n" + text + "\n```"); err == nil {
 		rendered = out
 	}

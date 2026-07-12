@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/geneni/glowllama/internal/ollama"
+	"github.com/geneni/glowllama/ollama"
 )
 
 func TestRunOneShotRenders(t *testing.T) {

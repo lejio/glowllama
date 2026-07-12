@@ -6,15 +6,21 @@ import (
 	"strings"
 	"text/tabwriter"
 
-	"github.com/geneni/glowllama/internal/render"
+	"github.com/geneni/glowllama/chat"
+	"github.com/geneni/glowllama/render"
 )
 
+// cmdList prints local model tags (NAME, SIZE, MODIFIED) via the provider catalog.
 func cmdList(cfg Config) error {
 	client, err := newClient(cfg)
 	if err != nil {
 		return err
 	}
-	tags, err := client.List(context.Background())
+	cat, ok := chat.AsCatalog(client)
+	if !ok {
+		return fmt.Errorf("provider %q does not support listing models", client.ID())
+	}
+	tags, err := cat.List(context.Background())
 	if err != nil {
 		return err
 	}
@@ -30,12 +36,18 @@ func cmdList(cfg Config) error {
 	return tw.Flush()
 }
 
+// cmdPs lists loaded models. PROCESSOR is a coarse SizeVRAM/Size heuristic
+// (not a live utilization sample): all VRAM → 100% GPU, mixed → CPU/GPU split.
 func cmdPs(cfg Config) error {
 	client, err := newClient(cfg)
 	if err != nil {
 		return err
 	}
-	models, err := client.ListRunning(context.Background())
+	run, ok := chat.AsRunning(client)
+	if !ok {
+		return fmt.Errorf("provider %q does not support ps", client.ID())
+	}
+	models, err := run.ListRunning(context.Background())
 	if err != nil {
 		return err
 	}
@@ -64,6 +76,8 @@ func cmdPs(cfg Config) error {
 	return tw.Flush()
 }
 
+// cmdShow prints model metadata. The default topic "info" is plain text;
+// other topics are wrapped in a fence and Glamour-rendered for readability.
 func cmdShow(cfg Config, args []string) error {
 	if len(args) < 1 {
 		return fmt.Errorf("usage: glowllama show <model> [info|license|modelfile|parameters|system|template]")
@@ -78,7 +92,11 @@ func cmdShow(cfg Config, args []string) error {
 	if err != nil {
 		return err
 	}
-	info, err := client.Show(context.Background(), model)
+	insp, ok := chat.AsInspector(client)
+	if !ok {
+		return fmt.Errorf("provider %q does not support show", client.ID())
+	}
+	info, err := insp.Show(context.Background(), model)
 	if err != nil {
 		return err
 	}
@@ -134,4 +152,35 @@ func orEmpty(s, fallback string) string {
 		return fallback
 	}
 	return s
+}
+
+// cmdExtension handles `glowllama extension` (currently only list).
+func cmdExtension(cfg Config, args []string) error {
+	if len(args) == 0 || strings.EqualFold(args[0], "list") || strings.EqualFold(args[0], "ls") {
+		return cmdExtensionList(cfg)
+	}
+	return fmt.Errorf("usage: glowllama extension list")
+}
+
+// cmdExtensionList prints installed packs discovered under ExtensionsDir.
+func cmdExtensionList(cfg Config) error {
+	if len(cfg.Packs) == 0 {
+		_, _ = fmt.Fprintln(cfg.Stdout, "No extensions installed.")
+		_, _ = fmt.Fprintf(cfg.Stdout, "Drop a pack into %s/extensions/<id>/\n", cfgDirHelp())
+		return nil
+	}
+	tw := tabwriter.NewWriter(cfg.Stdout, 0, 4, 2, ' ', 0)
+	_, _ = fmt.Fprintln(tw, "ID\tNAME\tCOMMANDS\tAGENTS\tPROVIDER")
+	for _, p := range cfg.Packs {
+		m := p.Manifest
+		prov := "-"
+		if m.Provider != nil && m.Provider.ID != "" {
+			prov = m.Provider.ID
+		} else if m.Provider != nil {
+			prov = m.ID
+		}
+		_, _ = fmt.Fprintf(tw, "%s\t%s\t%d\t%d\t%s\n",
+			m.ID, m.Name, len(m.Commands), len(m.Agents), prov)
+	}
+	return tw.Flush()
 }

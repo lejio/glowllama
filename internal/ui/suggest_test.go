@@ -9,7 +9,7 @@ import (
 	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/geneni/glowllama/internal/ollama"
+	"github.com/geneni/glowllama/ollama"
 )
 
 func TestSlashSuggestions(t *testing.T) {
@@ -31,7 +31,7 @@ func TestSlashSuggestions(t *testing.T) {
 		{"/show info ", nil, 0, "", true},
 	}
 	for _, tc := range cases {
-		got := slashSuggestions(tc.in, tc.models)
+		got := slashSuggestions(nil, tc.in, tc.models)
 		if tc.empty {
 			if len(got) != 0 {
 				t.Errorf("%q: want empty, got %+v", tc.in, got)
@@ -75,7 +75,7 @@ func TestApplySuggestion(t *testing.T) {
 }
 
 func TestSuggestionDisplayUsage(t *testing.T) {
-	got := slashSuggestions("/lo", nil)
+	got := slashSuggestions(nil, "/lo", nil)
 	found := false
 	for _, s := range got {
 		if s.Completion == "/load" {

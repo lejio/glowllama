@@ -15,18 +15,26 @@ It is **not** a fork of Glow or Ollama.
 3. Re-render streaming markdown with Glamour; keep renders **throttled** (~30ms) so large models do not burn CPU.
 4. Do **not** enable `WithMouseCellMotion` — it blocks native text selection. Bracketed paste stays on (Bubble Tea default).
 5. Keep unit tests free of a live Ollama daemon (use `httptest`).
-6. Prefer small packages under `internal/`; avoid new dependencies unless necessary.
-7. Slash commands that start with `/` are handled in `internal/ui/slash.go` and must **never** be forwarded as user prompts (including unknown `/foo`).
+6. Prefer small packages: reusable libraries at module root (`chat`, `ollama`, `render`, `extension`, `agent`); app/TUI details under `internal/`. Avoid new dependencies unless necessary.
+7. Slash commands that start with `/` are registered in `internal/ui` (see `builtins.go` / `command.go`) and must **never** be forwarded as user prompts (including unknown `/foo`).
+8. Extension sidecars are an explicit trust boundary; the default Ollama path stays pure HTTP.
 
 ## Layout
 
 | Path | Role |
 |------|------|
 | `main.go` | Entrypoint → `internal/cli` |
-| `internal/cli` | Subcommands: `run`, `list`, `show`, `ps`, TUI launch |
-| `internal/ollama` | HTTP client: chat stream, show, create, tags, ps |
-| `internal/render` | Glamour prose, full-width Chroma code panels, fence extract |
-| `internal/ui` | Bubble Tea model + Ollama-compatible slash commands |
+| `internal/cli` | Subcommands: `run`, `list`, `show`, `ps`, `extension`, TUI launch |
+| `chat` | Neutral Message/Chunk/Provider interfaces |
+| `ollama` | HTTP client implementing `chat.Provider` |
+| `extension` | Drop-in pack manifest, recipes, sidecar client + tool runner |
+| `agent` | Agent registry + entry dispatch (`builtin:echo`, `sidecar:…`) |
+| `render` | Glamour prose, YAML theme registry, Chroma panels |
+| `internal/config` | Config dir seed, `config.yaml` (see CONFIG.md), themes + extensions loading |
+| `internal/provider` | Built-in provider registry (`ollama`, `openai` stub) |
+| `internal/ui` | Bubble Tea model + slash-command registry |
+| `themes/` | Canonical YAML theme packs |
+| `examples/extensions/` | Sample drop-in packs |
 | `.github/workflows/ci.yml` | vet, test -race, lint, build |
 
 ## Run
@@ -38,7 +46,9 @@ go run . -s dark -w 100 qwen3-coder:30b
 go run . list
 ```
 
-Env: `OLLAMA_HOST`, `OLLAMA_MODEL`, `GLOWLLAMA_STYLE`, `GLOWLLAMA_WIDTH`.
+Env: `OLLAMA_HOST`, `OLLAMA_MODEL`, `GLOWLLAMA_STYLE`, `GLOWLLAMA_WIDTH`, `GLOWLLAMA_CONFIG_DIR`.
+
+User prefs: [CONFIG.md](CONFIG.md) (`config.yaml` host/model/session/ui). Themes: [THEME.md](THEME.md). Extensions: [EXTENSION.md](EXTENSION.md).
 
 ## Test
 

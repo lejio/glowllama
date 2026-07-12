@@ -57,6 +57,7 @@ glowllama -host http://127.0.0.1:11434 list
 | `list`, `ls` | Local models (`GET /api/tags`) |
 | `show <model> [topic]` | Model metadata (`info`, `license`, `modelfile`, …) |
 | `ps` | Running models (`GET /api/ps`) |
+| `extension list` | Installed drop-in extension packs |
 | `help` | Command help |
 
 glowllama talks to a **running** Ollama server over HTTP. It does not replace `ollama serve` or shell out to the `ollama` CLI.
@@ -96,6 +97,7 @@ Type `/help` in the TUI for the full list. Ollama-compatible session commands (h
 | `/clear` | Clear chat history and transcript (keeps system message) |
 | `/show <topic>` | Show model metadata (`info`, `license`, `modelfile`, `parameters`, `system`, `template`) |
 | `/load <model>` | Switch model and clear chat |
+| `/agent [id] […]` | List or run extension agents (scaffold) |
 | `/save <name>` | Create a derived Ollama model from this session (`/api/create`) |
 | `/set parameter <name> <value>` | Persist option for every `/api/chat` |
 | `/set system …` | Set system prompt |
@@ -132,8 +134,44 @@ Fenced code is drawn as a full-width background panel. While a reply is in fligh
 |----------|---------|
 | `OLLAMA_HOST` | Base URL (default `http://localhost:11434`) |
 | `OLLAMA_MODEL` | Default model if no arg is given |
-| `GLOWLLAMA_STYLE` | Default Glamour style |
-| `GLOWLLAMA_WIDTH` | Default wrap width |
+| `GLOWLLAMA_STYLE` | Default theme name (overrides `config.yaml`) |
+| `GLOWLLAMA_WIDTH` | Default wrap width (overrides `config.yaml`) |
+| `GLOWLLAMA_CONFIG_DIR` | Override config directory (default: user config `glowllama/`) |
+| `GLOWLLAMA_PROVIDER` | Chat provider id (default `ollama`; overrides `config.yaml`) |
+| `GLOWLLAMA_ALLOW_SIDECARS` | Allow extension sidecar binaries (`true`/`false`; default off) |
+
+### Config, themes, and extensions
+
+On first run, glowllama seeds a config directory with `config.yaml`, `themes/dark.yaml` + `themes/light.yaml`, and an empty `extensions/` folder.
+
+On macOS the default seed path is `~/Library/Application Support/glowllama/`. If `~/.config/glowllama/` already exists, that directory is preferred. Override with `GLOWLLAMA_CONFIG_DIR`. `glowllama help` prints the resolved path.
+
+```yaml
+# config.yaml (in the resolved config dir) — see CONFIG.md for the full schema
+style: dark
+provider: ollama
+host: http://localhost:11434
+model: qwen3-coder:30b
+allow_sidecars: false
+session:
+  verbose: true
+ui:
+  show_tokens: true
+  show_context: true
+  user_label: "You"
+  assistant_label: "Assistant"
+```
+
+```bash
+cp themes/sepia.yaml ~/Library/Application\ Support/glowllama/themes/  # or ~/.config/glowllama/themes/
+glowllama -s sepia
+
+# drop-in extension pack (copy a folder):
+cp -R examples/extensions/hello ~/.config/glowllama/extensions/hello
+glowllama extension list
+```
+
+See [CONFIG.md](CONFIG.md) for `config.yaml`, [THEME.md](THEME.md) for themes, and [EXTENSION.md](EXTENSION.md) for providers, packs, agents, and the sidecar protocol.
 
 ## Develop
 

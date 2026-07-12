@@ -15,26 +15,16 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
+// Code panel rendering: fenced blocks become full-width Chroma panels with a
+// solid background. Most of the complexity here exists to close "holes" where
+// terminals show the default background through tabs, resets, or unstyled cells.
+
 const (
 	codeBGDark  = "#1e1e2e"
 	codeBGLight = "#e8e8f0"
 )
 
 var chromaMu sync.Mutex
-
-func codeBGForStyle(style string) string {
-	if style == "light" {
-		return codeBGLight
-	}
-	return codeBGDark
-}
-
-func chromaThemeName(style string) string {
-	if style == "light" {
-		return "glowllama-light"
-	}
-	return "glowllama-dark"
-}
 
 func ensureChromaStyle(theme string, cfg ansi.StyleConfig) {
 	chromaMu.Lock()

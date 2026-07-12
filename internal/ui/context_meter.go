@@ -7,17 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
-
-	"github.com/geneni/glowllama/internal/ollama"
+	"github.com/geneni/glowllama/chat"
+	"github.com/geneni/glowllama/ollama"
 )
 
-var (
-	meterStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
-	meterWarnStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("208"))
-)
-
-// ringGlyph returns a Unicode ring for pct in [0,1].
+// ringGlyph returns a Unicode ring for pct in [0,1] (empty → full).
 func ringGlyph(pct float64) string {
 	if pct < 0 {
 		pct = 0
@@ -49,7 +43,8 @@ func formatTokens(n int) string {
 	}
 }
 
-// resolveNumCtx picks the effective context window from session options and Show.
+// resolveNumCtx picks the effective context window: session Options.num_ctx
+// wins, then Modelfile parameters, then model_info *.context_length.
 func resolveNumCtx(opts map[string]any, info *ollama.ShowResponse) int {
 	if n := numCtxFromOptions(opts); n > 0 {
 		return n
@@ -99,6 +94,7 @@ func numCtxFromParameters(parameters string) int {
 			}
 		}
 	}
+	// Fallback: some Modelfiles put PARAMETER lines on one line.
 	fields := strings.Fields(parameters)
 	for i := 0; i+1 < len(fields); i++ {
 		if fields[i] == "num_ctx" {
@@ -147,29 +143,34 @@ func (m *Model) refreshContextMax(info *ollama.ShowResponse) {
 }
 
 func (m *Model) fetchAndRefreshContextMax() {
+	insp, ok := chat.AsInspector(m.client)
+	if !ok {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	info, err := m.client.Show(ctx, m.cfg.Model)
+	info, err := insp.Show(ctx, m.cfg.Model)
 	if err != nil {
 		return
 	}
 	m.refreshContextMax(info)
 }
 
+// contextMeterView is the header ring "glyph used/max" (warn style at ≥80%).
 func (m Model) contextMeterView() string {
 	if m.ctxMax <= 0 {
 		return ""
 	}
 	if m.ctxUsed <= 0 {
-		return meterStyle.Render(fmt.Sprintf("○ —/%s", formatTokens(m.ctxMax)))
+		return m.styles.meter.Render(fmt.Sprintf("○ —/%s", formatTokens(m.ctxMax)))
 	}
 	pct := float64(m.ctxUsed) / float64(m.ctxMax)
 	if pct > 1 {
 		pct = 1
 	}
-	style := meterStyle
+	style := m.styles.meter
 	if pct >= 0.8 {
-		style = meterWarnStyle
+		style = m.styles.meterWarn
 	}
 	return style.Render(fmt.Sprintf("%s %s/%s", ringGlyph(pct), formatTokens(m.ctxUsed), formatTokens(m.ctxMax)))
 }

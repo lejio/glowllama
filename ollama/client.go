@@ -1,3 +1,6 @@
+// Package ollama implements chat.Provider against Ollama's HTTP API
+// (/api/chat, /api/show, /api/create, /api/tags, /api/ps). Prefer OLLAMA_HOST
+// for the base URL; never shell out to the ollama CLI from this package.
 package ollama
 
 import (
@@ -11,66 +14,35 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/geneni/glowllama/chat"
 )
 
 const defaultHost = "http://localhost:11434"
+const providerID = "ollama"
 
-// Message is a single chat turn in the Ollama /api/chat format.
-type Message struct {
-	Role     string `json:"role"`
-	Content  string `json:"content"`
-	Thinking string `json:"thinking,omitempty"`
-}
+// Type aliases keep existing callers compiling against package ollama while
+// the canonical types live in package chat.
+type (
+	Message      = chat.Message
+	Chunk        = chat.Chunk
+	ChatOptions  = chat.ChatOptions
+	ChatRequest  = chat.ChatRequest
+	ModelTag     = chat.ModelInfo
+	RunningModel = chat.RunningModel
+	ShowResponse = chat.ShowInfo
+)
 
-// Chunk is one NDJSON object from a streaming /api/chat response.
-type Chunk struct {
-	Model   string  `json:"model"`
-	Message Message `json:"message"`
-	Done    bool    `json:"done"`
-	Error   string  `json:"error,omitempty"`
-
-	PromptEvalCount int   `json:"prompt_eval_count,omitempty"`
-	EvalCount       int   `json:"eval_count,omitempty"`
-	EvalDuration    int64 `json:"eval_duration,omitempty"`
-}
-
-// TokensPerSecond returns Ollama's reported generation rate, or 0 if unavailable.
-func (c Chunk) TokensPerSecond() float64 {
-	if c.EvalCount <= 0 || c.EvalDuration <= 0 {
-		return 0
-	}
-	secs := float64(c.EvalDuration) / 1e9
-	if secs <= 0 {
-		return 0
-	}
-	return float64(c.EvalCount) / secs
-}
-
-// ChatOptions are optional fields for /api/chat.
-type ChatOptions struct {
-	Options map[string]any
-	Format  string // "" or "json"
-	Think   any    // bool or string level; nil omitted
-}
-
-// ShowResponse is a subset of /api/show used by slash commands.
-type ShowResponse struct {
-	License    string         `json:"license"`
-	Modelfile  string         `json:"modelfile"`
-	Parameters string         `json:"parameters"`
-	Template   string         `json:"template"`
-	System     string         `json:"system"`
-	Details    map[string]any `json:"details"`
-	ModelInfo  map[string]any `json:"model_info"`
-}
-
-// Client talks to a local Ollama HTTP API.
+// Client talks to a local (or remote) Ollama HTTP API.
+// BaseURL has no trailing slash. HTTPClient is shared across calls; Timeout
+// must stay 0 so long-lived /api/chat streams are not cut off mid-reply.
 type Client struct {
 	BaseURL    string
 	HTTPClient *http.Client
 }
 
-// NewClient builds a client. host may be empty (defaults to Ollama local).
+// NewClient builds a client. Empty host defaults to http://localhost:11434
+// (override via OLLAMA_HOST at the CLI layer).
 func NewClient(host string) *Client {
 	if host == "" {
 		host = defaultHost
@@ -79,12 +51,17 @@ func NewClient(host string) *Client {
 	return &Client{
 		BaseURL: host,
 		HTTPClient: &http.Client{
+			// Streaming chat can run for minutes; a non-zero Timeout would abort
+			// the entire response body once the wall clock expires.
 			Timeout: 0,
 		},
 	}
 }
 
-type chatRequest struct {
+// ID implements chat.Provider.
+func (c *Client) ID() string { return providerID }
+
+type chatRequestBody struct {
 	Model    string         `json:"model"`
 	Messages []Message      `json:"messages"`
 	Stream   bool           `json:"stream"`
@@ -94,13 +71,14 @@ type chatRequest struct {
 }
 
 // StreamChat posts to /api/chat with stream=true and invokes onChunk for each NDJSON line.
-func (c *Client) StreamChat(ctx context.Context, model string, messages []Message, opts ChatOptions, onChunk func(Chunk) error) error {
-	if model == "" {
+func (c *Client) StreamChat(ctx context.Context, req ChatRequest, onChunk func(Chunk) error) error {
+	if req.Model == "" {
 		return fmt.Errorf("model is required")
 	}
-	reqBody := chatRequest{
-		Model:    model,
-		Messages: messages,
+	opts := req.Options
+	reqBody := chatRequestBody{
+		Model:    req.Model,
+		Messages: req.Messages,
 		Stream:   true,
 		Options:  opts.Options,
 		Format:   opts.Format,
@@ -111,13 +89,13 @@ func (c *Client) StreamChat(ctx context.Context, model string, messages []Messag
 		return fmt.Errorf("marshal request: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/api/chat", bytes.NewReader(body))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/api/chat", bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("create request: %w", err)
 	}
-	req.Header.Set("Content-Type", "application/json")
+	httpReq.Header.Set("Content-Type", "application/json")
 
-	resp, err := c.HTTPClient.Do(req)
+	resp, err := c.HTTPClient.Do(httpReq)
 	if err != nil {
 		return fmt.Errorf("chat request: %w", err)
 	}
@@ -128,7 +106,9 @@ func (c *Client) StreamChat(ctx context.Context, model string, messages []Messag
 		return fmt.Errorf("ollama returned %s: %s", resp.Status, strings.TrimSpace(string(b)))
 	}
 
+	// Ollama streams one JSON object per line (NDJSON), not SSE.
 	scanner := bufio.NewScanner(resp.Body)
+	// Default scan token size is too small for large thinking/content chunks.
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
 	for scanner.Scan() {
@@ -245,15 +225,6 @@ func (c *Client) Ping(ctx context.Context) error {
 	return nil
 }
 
-// ModelTag is one entry from GET /api/tags.
-type ModelTag struct {
-	Name       string `json:"name"`
-	Model      string `json:"model"`
-	Size       int64  `json:"size"`
-	Digest     string `json:"digest"`
-	ModifiedAt string `json:"modified_at"`
-}
-
 // List returns local models via GET /api/tags.
 func (c *Client) List(ctx context.Context) ([]ModelTag, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/api/tags", nil)
@@ -276,15 +247,6 @@ func (c *Client) List(ctx context.Context) ([]ModelTag, error) {
 		return nil, fmt.Errorf("decode tags: %w", err)
 	}
 	return out.Models, nil
-}
-
-// RunningModel is one entry from GET /api/ps.
-type RunningModel struct {
-	Name      string `json:"name"`
-	Model     string `json:"model"`
-	Size      int64  `json:"size"`
-	SizeVRAM  int64  `json:"size_vram"`
-	ExpiresAt string `json:"expires_at"`
 }
 
 // ListRunning returns loaded models via GET /api/ps.
@@ -355,11 +317,13 @@ func ModelRunningKnown(name string, running []RunningModel) bool {
 	return false
 }
 
+// modelNamesMatch mirrors Ollama's informal name matching: exact name/model,
+// or an untagged want that matches ":latest" or any "want:…" tag prefix.
+// Used by HasModel / IsRunning so "llama3" finds "llama3:latest".
 func modelNamesMatch(want, name, model string) bool {
 	if name == want || model == want {
 		return true
 	}
-	// "llama3" matches "llama3:latest"
 	if !strings.Contains(want, ":") {
 		if name == want+":latest" || strings.HasPrefix(name, want+":") {
 			return true
@@ -368,7 +332,8 @@ func modelNamesMatch(want, name, model string) bool {
 	return false
 }
 
-// ParseOptionValue converts a parameter string to a JSON-friendly value.
+// ParseOptionValue converts a /set parameter string into a JSON-friendly value
+// (bool, int, float, or leftover string) for Ollama's options map.
 func ParseOptionValue(s string) any {
 	if s == "true" {
 		return true
@@ -384,3 +349,12 @@ func ParseOptionValue(s string) any {
 	}
 	return s
 }
+
+// Compile-time checks that *Client implements chat capabilities.
+var (
+	_ chat.Provider       = (*Client)(nil)
+	_ chat.ModelCatalog   = (*Client)(nil)
+	_ chat.ModelInspector = (*Client)(nil)
+	_ chat.RunningModels  = (*Client)(nil)
+	_ chat.ModelFactory   = (*Client)(nil)
+)

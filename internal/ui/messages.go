@@ -1,12 +1,14 @@
 package ui
 
+// Tea messages bridging the stream goroutine into Model.Update.
+
 // streamTokenMsg is a content or thinking delta from the assistant stream.
 type streamTokenMsg struct {
 	Content  string
 	Thinking string
 }
 
-// streamDoneMsg signals the stream finished successfully.
+// streamDoneMsg signals the stream finished successfully (eval stats optional).
 type streamDoneMsg struct {
 	PromptEvalCount int
 	EvalCount       int
@@ -14,7 +16,7 @@ type streamDoneMsg struct {
 	TokensPerSec    float64
 }
 
-// streamErrMsg signals a stream or request failure.
+// streamErrMsg signals a stream or request failure (shown on the error line).
 type streamErrMsg struct {
 	Err error
 }

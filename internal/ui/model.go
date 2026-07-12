@@ -1,3 +1,10 @@
+// Package ui is the Bubble Tea chat TUI for glowllama.
+//
+// Assistant replies stream as markdown and are live-rendered with Glamour
+// (throttled so large models do not burn CPU on every token). Slash commands
+// registered here are never forwarded as user prompts — including unknown
+// /foo. The program does not enable WithMouseCellMotion, so native terminal
+// text selection still works; bracketed paste stays on (Bubble Tea default).
 package ui
 
 import (
@@ -14,23 +21,12 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"github.com/geneni/glowllama/internal/ollama"
-	"github.com/geneni/glowllama/internal/render"
+	"github.com/geneni/glowllama/chat"
+	"github.com/geneni/glowllama/ollama"
+	"github.com/geneni/glowllama/render"
 )
 
-var (
-	titleStyle    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212"))
-	userStyle     = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("39"))
-	asstStyle     = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212"))
-	errStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("196"))
-	helpStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
-	statusStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
-	ruleStyle     = lipgloss.NewStyle().Foreground(lipgloss.Color("238"))
-	suggestStyle  = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
-	suggestActive = lipgloss.NewStyle().Foreground(lipgloss.Color("212")).Bold(true)
-)
-
-// streamEvent is one unit from the Ollama stream goroutine.
+// streamEvent is one unit from the Ollama stream goroutine onto the Tea loop.
 type streamEvent struct {
 	token           string
 	thinking        string
@@ -43,6 +39,9 @@ type streamEvent struct {
 }
 
 // streamPhase is the live status phase while a reply is in flight.
+//
+// Phases drive the spinner line only: loading (weights not yet resident),
+// thinking (stream open / thinking deltas), generating (content tokens).
 type streamPhase int
 
 const (
@@ -54,18 +53,53 @@ const (
 
 // Config holds startup options for the chat TUI.
 type Config struct {
-	Model  string
-	Style  string
-	Width  int
-	Host   string
-	Client *ollama.Client
+	Model         string
+	Style         string
+	Width         int
+	Host          string
+	Client        Backend
+	ExtraCommands []Command // optional commands merged at New (extensions)
+
+	// Display comes from config.yaml ui:. Nil means built-in defaults
+	// (all show_* true, labels You/Assistant).
+	Display *DisplayConfig
+
+	// SessionSeed comes from config.yaml session:. Nil means built-in
+	// session defaults (verbose/word_wrap/keep_history true).
+	SessionSeed *SessionSeed
 }
 
-// Model is the Bubble Tea chat application.
+// DisplayConfig controls TUI chrome text and visibility (not theme colors).
+type DisplayConfig struct {
+	ShowTokens       bool
+	ShowContext      bool
+	ShowWelcome      bool
+	ShowRules        bool
+	UserLabel        string
+	AssistantLabel   string
+	InputPlaceholder string // empty → built-in placeholder
+}
+
+// SessionSeed initializes the interactive session from config.yaml.
+type SessionSeed struct {
+	System      string
+	Options     map[string]any
+	Format      string
+	Verbose     bool
+	WordWrap    bool
+	KeepHistory bool
+	Think       *bool
+	ThinkLevel  string
+}
+
+// Model is the Bubble Tea chat application: transcript viewport, slash-aware
+// input, and a throttled Glamour stream of assistant markdown.
 type Model struct {
 	cfg      Config
-	client   *ollama.Client
+	client   Backend
 	renderer *render.Markdown
+	registry *commandRegistry
+	styles   uiStyles
 
 	viewport viewport.Model
 	textarea textarea.Model
@@ -77,7 +111,7 @@ type Model struct {
 	// Frozen rendered transcript (completed turns).
 	transcript string
 
-	// In-flight assistant raw markdown.
+	// In-flight assistant raw markdown + stream control.
 	streaming    bool
 	streamPhase  streamPhase
 	streamRaw    string
@@ -91,7 +125,7 @@ type Model struct {
 	ctxUsed int // prompt_eval_count + eval_count from last turn
 	ctxMax  int // effective num_ctx
 
-	multiline bool
+	multiline bool // """ … """ Ollama-compatible multiline prompt mode
 
 	// Submitted prompt/command recall (← older, → newer).
 	inputHist []string
@@ -100,8 +134,8 @@ type Model struct {
 
 	suggestions  []suggestion
 	suggestIdx   int
-	suggestDraft string // typed prefix while ↑/↓ browsing
-	suggestNav   bool   // true while cycling suggestions
+	suggestDraft string   // typed prefix while ↑/↓ browsing
+	suggestNav   bool     // true while cycling suggestions
 	suggestStack []string // prior inputs for Esc back through drills
 	localModels  []string
 
@@ -116,7 +150,7 @@ type Model struct {
 	modelLoaded bool
 }
 
-// New creates the chat UI model.
+// New creates the chat UI model. Client defaults to an Ollama HTTP client on Host.
 func New(cfg Config) (*Model, error) {
 	client := cfg.Client
 	if client == nil {
@@ -136,84 +170,50 @@ func New(cfg Config) (*Model, error) {
 	}
 
 	ta := textarea.New()
-	ta.Placeholder = "Ask anything… (/help for commands)"
+	placeholder := "Ask anything… (/help for commands)"
+	if cfg.Display != nil && strings.TrimSpace(cfg.Display.InputPlaceholder) != "" {
+		placeholder = cfg.Display.InputPlaceholder
+	}
+	ta.Placeholder = placeholder
 	ta.Focus()
 	ta.Prompt = "❯ "
 	ta.CharLimit = 0
 	ta.SetHeight(1)
 	ta.ShowLineNumbers = false
+	// Enter is owned by handleEnter (send / multiline / suggestions); Ctrl+J
+	// inserts a newline. Bubbles' default InsertNewline would race with that.
 	ta.KeyMap.InsertNewline.SetEnabled(false)
 	ta.MaxWidth = 0 // no cap; follow terminal width
-	applyTextareaStyles(&ta, width)
+	styles := stylesForTheme(cfg.Style)
+	applyTextareaStyles(&ta, styles, width)
 
 	sp := spinner.New()
 	sp.Spinner = spinner.Dot
-	sp.Style = lipgloss.NewStyle().Foreground(lipgloss.Color("212"))
+	sp.Style = styles.spinner
 
+	sess := sessionFromSeed(cfg.SessionSeed)
 	m := &Model{
 		cfg:      cfg,
 		client:   client,
 		renderer: renderer,
+		registry: newCommandRegistry(cfg.ExtraCommands),
+		styles:   styles,
 		textarea: ta,
 		spinner:  sp,
-		session:  newSession(),
+		session:  sess,
 		histIdx:  -1,
+	}
+	if sess.System != "" {
+		m.history = []ollama.Message{{Role: "system", Content: sess.System}}
+	}
+	if n := numCtxFromOptions(sess.Options); n > 0 {
+		m.ctxMax = n
 	}
 	m.fetchAndRefreshContextMax()
 	m.refreshLocalModels()
 	m.refreshModelLoaded()
 	m.status = m.readyStatus()
 	return m, nil
-}
-
-// applyTextareaStyles paints the input row with a solid background.
-func applyTextareaStyles(ta *textarea.Model, width int) {
-	_ = width
-	bg := lipgloss.AdaptiveColor{Light: "255", Dark: "236"}
-	base := lipgloss.NewStyle().Background(bg)
-	prompt := lipgloss.NewStyle().Foreground(lipgloss.Color("212")).Background(bg)
-	placeholder := lipgloss.NewStyle().Foreground(lipgloss.Color("240")).Background(bg)
-	text := lipgloss.NewStyle().Background(bg)
-	cursorLine := lipgloss.NewStyle().Background(bg)
-
-	ta.FocusedStyle.Base = base
-	ta.FocusedStyle.Prompt = prompt
-	ta.FocusedStyle.Placeholder = placeholder
-	ta.FocusedStyle.Text = text
-	ta.FocusedStyle.CursorLine = cursorLine
-
-	ta.BlurredStyle.Base = base
-	ta.BlurredStyle.Prompt = prompt.Foreground(lipgloss.Color("244"))
-	ta.BlurredStyle.Placeholder = placeholder
-	ta.BlurredStyle.Text = text.Foreground(lipgloss.Color("245"))
-	ta.BlurredStyle.CursorLine = cursorLine
-}
-
-// padInputLine extends each input row to the full terminal width with background.
-func padInputLine(view string, width int) string {
-	if width <= 0 {
-		return view
-	}
-	bg := lipgloss.NewStyle().Background(lipgloss.AdaptiveColor{Light: "255", Dark: "236"})
-	trimNL := strings.HasSuffix(view, "\n")
-	body := strings.TrimRight(view, "\n")
-	lines := strings.Split(body, "\n")
-	for i, line := range lines {
-		// Bubbles' placeholder view often pads with plain spaces after \x1b[0m,
-		// which inflate lipgloss.Width but paint no background. Strip those so
-		// we can re-pad with a styled background.
-		line = stripTrailingUnstyled(line)
-		w := lipgloss.Width(line)
-		if w < width {
-			line += bg.Render(strings.Repeat(" ", width-w))
-		}
-		lines[i] = line
-	}
-	out := strings.Join(lines, "\n")
-	if trimNL {
-		out += "\n"
-	}
-	return out
 }
 
 // stripTrailingUnstyled removes trailing spaces and reset sequences that sit
@@ -229,12 +229,16 @@ func stripTrailingUnstyled(s string) string {
 	}
 }
 
-// Init implements tea.Model.
+// Init starts the cursor blink and spinner tick.
 func (m Model) Init() tea.Cmd {
 	return tea.Batch(textarea.Blink, m.spinner.Tick)
 }
 
-// Update implements tea.Model.
+// Update handles window size, keys, stream events, and Bubbles child updates.
+//
+// While streaming, textarea input is frozen so the user cannot edit mid-reply;
+// Ctrl+C cancels the request. Stream tokens refresh the viewport throttled;
+// done/cancel/error force a final Glamour pass.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 
@@ -245,7 +249,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshSuggestions()
 		m.layoutViewport()
 		m.textarea.SetWidth(msg.Width)
-		applyTextareaStyles(&m.textarea, msg.Width)
+		applyTextareaStyles(&m.textarea, m.styles, msg.Width)
 		_ = m.renderer.SetWidth(m.cfg.Style, m.renderWidth())
 		m.refreshViewport(true)
 		return m, nil
@@ -293,7 +297,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					draft = m.textarea.Value()
 				}
 				next := applySuggestion(draft, m.suggestions[idx])
-				if len(slashSuggestions(next, m.localModels)) > 0 {
+				// Push a drill frame only when accepting opens another page
+				// (e.g. /show → topics) so Esc can restore the prior input.
+				if len(slashSuggestions(m.registry, next, m.localModels)) > 0 {
 					m.pushSuggestDrill(draft)
 				}
 				m.textarea.SetValue(next)
@@ -305,6 +311,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 		case tea.KeyLeft:
+			// ←/→ recall submitted prompts only when not suggesting; while the
+			// suggestion list is open, swallow arrows so they do not move the
+			// caret inside a prefilled completion.
 			if !m.streaming && len(m.suggestions) == 0 {
 				m.recallInput(-1)
 				return m, nil
@@ -361,6 +370,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.refreshViewport(true)
 
 	case streamCancelMsg:
+		// Keep any tokens already received as a partial assistant turn.
 		if m.streamRaw != "" {
 			m.finalizeStream(0)
 		}
@@ -398,6 +408,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmds = append(cmds, cmd)
 		m.syncTextareaHeight()
 		if m.textarea.Value() != before {
+			// Typing exits ↑/↓ browse mode so the list refilters from the draft.
 			m.suggestNav = false
 			m.suggestDraft = ""
 		}
@@ -411,40 +422,46 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, tea.Batch(cmds...)
 }
 
-// View implements tea.Model.
+// View renders the header (title, model, context meter), transcript, input,
+// suggestion list, and status/error lines.
 func (m Model) View() string {
 	if !m.ready {
 		return "\n  Initializing…"
 	}
 	var b strings.Builder
-	b.WriteString(titleStyle.Render("glowllama") + "  " + statusStyle.Render(m.cfg.Model))
-	if meter := m.contextMeterView(); meter != "" {
-		b.WriteString("  " + meter)
+	b.WriteString(m.styles.title.Render("glowllama") + "  " + m.styles.status.Render(m.cfg.Model))
+	if m.showContext() {
+		if meter := m.contextMeterView(); meter != "" {
+			b.WriteString("  " + meter)
+		}
 	}
 	b.WriteString("\n")
 	b.WriteString(m.viewport.View())
 	b.WriteString("\n")
 	if m.showErr != "" {
-		b.WriteString(errStyle.Render("error: "+m.showErr) + "\n")
+		b.WriteString(m.styles.err.Render("error: "+m.showErr) + "\n")
 	}
-	b.WriteString(padInputLine(m.textarea.View(), m.width))
+	b.WriteString(padInputLine(m.textarea.View(), m.width, m.styles.inputBG))
 	if sug := m.suggestionsView(); sug != "" {
 		b.WriteString("\n")
 		b.WriteString(sug)
 	}
 	if m.notice != "" {
 		b.WriteString("\n")
-		b.WriteString(statusStyle.Render(m.notice))
+		b.WriteString(m.styles.status.Render(m.notice))
 	}
 	if m.status != "" {
 		b.WriteString("\n")
-		b.WriteString(statusStyle.Render(m.status))
+		b.WriteString(m.styles.status.Render(m.status))
 	}
 	return b.String()
 }
 
 func (m Model) welcome() string {
-	return helpStyle.Render(fmt.Sprintf(
+	if !m.showWelcome() {
+		return ""
+	}
+	return m.styles.help.Render(fmt.Sprintf(
 		"Connected to Ollama · chatting with %s\nMarkdown streams live via Glamour (Glow's renderer).\nType /help for commands · \"\"\" … \"\"\" for multiline.\n",
 		m.cfg.Model,
 	))
@@ -488,6 +505,7 @@ func (m *Model) applyStreamDelta(msg streamTokenMsg) {
 	m.approxTokens += utf8.RuneCountInString(msg.Content)
 }
 
+// startPrompt appends the user turn and launches the Ollama chat stream.
 func (m *Model) startPrompt(prompt string) (tea.Model, tea.Cmd) {
 	m.clearNotice()
 	m.showErr = ""
@@ -496,7 +514,7 @@ func (m *Model) startPrompt(prompt string) (tea.Model, tea.Cmd) {
 	m.syncTextareaHeight()
 	m.history = append(m.history, ollama.Message{Role: "user", Content: prompt})
 
-	userBlock := m.roleHeader("You", userStyle, estimateTokens(prompt), true) + prompt + "\n\n"
+	userBlock := m.roleHeader(m.userLabel(), m.styles.user, estimateTokens(prompt), true) + prompt + "\n\n"
 	m.transcript += userBlock
 
 	m.streaming = true
@@ -533,6 +551,9 @@ func (m *Model) startPrompt(prompt string) (tea.Model, tea.Cmd) {
 	return *m, tea.Batch(m.spinner.Tick, waitStreamEvent(ch))
 }
 
+// handleEnter sends the prompt, toggles """ multiline mode, or drills
+// slash suggestions. Enter never inserts a newline outside multiline mode
+// (use Ctrl+J for that).
 func (m *Model) handleEnter() (tea.Model, tea.Cmd) {
 	if !m.multiline && m.acceptSuggestionOnEnter() {
 		return *m, nil
@@ -542,6 +563,7 @@ func (m *Model) handleEnter() (tea.Model, tea.Cmd) {
 	m.clearSuggestions()
 
 	if m.multiline {
+		// Closing """ on its own (or at end of line) ends the block and sends.
 		if before, ok := strings.CutSuffix(raw, `"""`); ok {
 			m.multiline = false
 			prompt := strings.TrimRight(before, "\r\n")
@@ -553,6 +575,7 @@ func (m *Model) handleEnter() (tea.Model, tea.Cmd) {
 			}
 			return m.dispatchPrompt(prompt)
 		}
+		// Still collecting: Enter is a newline, matching Ollama REPL UX.
 		m.textarea.InsertString("\n")
 		m.syncTextareaHeight()
 		m.status = `multiline · """ to end`
@@ -562,6 +585,7 @@ func (m *Model) handleEnter() (tea.Model, tea.Cmd) {
 	trimmed := strings.TrimSpace(raw)
 	if strings.HasPrefix(trimmed, `"""`) {
 		rest := strings.TrimPrefix(trimmed, `"""`)
+		// Same-line """body""" is a one-shot multiline without entering the mode.
 		if body, ok := strings.CutSuffix(rest, `"""`); ok {
 			m.textarea.Reset()
 			m.syncTextareaHeight()
@@ -601,13 +625,13 @@ func (m *Model) acceptSuggestionOnEnter() bool {
 		draft = m.suggestDraft
 	}
 	next := applySuggestion(draft, s)
-	more := slashSuggestions(next, m.localModels)
+	more := slashSuggestions(m.registry, next, m.localModels)
 
 	if len(more) > 0 {
 		cmd := suggestionCommand(next)
 		// Drill when the user is cycling, or the command requires args.
 		// Optional-arg commands (e.g. /help) still run on Enter if not navigating.
-		if m.suggestNav || suggestRequiresArgs[cmd] {
+		if m.suggestNav || m.registry.requiresArgs(cmd) {
 			m.pushSuggestDrill(draft)
 			m.textarea.SetValue(next)
 			m.suggestNav = false
@@ -640,6 +664,8 @@ func (m *Model) acceptSuggestionOnEnter() bool {
 	return false
 }
 
+// dispatchPrompt routes leading "/" through handleSlash (never as a chat
+// prompt) and otherwise starts a generation.
 func (m *Model) dispatchPrompt(prompt string) (tea.Model, tea.Cmd) {
 	m.pushInputHistory(prompt)
 	if strings.HasPrefix(prompt, "/") {
@@ -706,6 +732,8 @@ func (m *Model) layoutViewport() {
 		inputH = 1
 	}
 	suggestH := m.suggestionLines()
+	// Footer must reserve every line View draws below the viewport so the
+	// transcript never collides with input, suggestions, notice, or status.
 	footerHeight := inputH + suggestH + 1 // textarea + optional suggestions + status
 	if m.showErr != "" {
 		footerHeight++
@@ -762,7 +790,7 @@ func (m *Model) refreshSuggestions() {
 	if len(m.suggestions) > 0 && m.suggestIdx >= 0 && m.suggestIdx < len(m.suggestions) {
 		prev = m.suggestions[m.suggestIdx].Completion
 	}
-	m.suggestions = slashSuggestions(m.textarea.Value(), m.localModels)
+	m.suggestions = slashSuggestions(m.registry, m.textarea.Value(), m.localModels)
 	m.suggestIdx = 0
 	if prev != "" {
 		for i, s := range m.suggestions {
@@ -812,7 +840,7 @@ func (m *Model) suggestBack() bool {
 		return false
 	}
 	// Only treat as drill-back when the parent still has slash suggestions.
-	if len(slashSuggestions(parent, m.localModels)) == 0 {
+	if len(slashSuggestions(m.registry, parent, m.localModels)) == 0 {
 		return false
 	}
 	m.textarea.SetValue(parent)
@@ -886,9 +914,9 @@ func (m *Model) suggestionsView() string {
 		}
 		line := fmt.Sprintf("%-28s %s", disp, s.Label)
 		if i == m.suggestIdx {
-			b.WriteString(suggestActive.Render("› "+line))
+			b.WriteString(m.styles.suggestActive.Render("› "+line))
 		} else {
-			b.WriteString(suggestStyle.Render("  "+line))
+			b.WriteString(m.styles.suggest.Render("  "+line))
 		}
 		if i < end-1 {
 			b.WriteByte('\n')
@@ -901,9 +929,13 @@ func (m *Model) refreshLocalModels() {
 	if m.client == nil {
 		return
 	}
+	cat, ok := chat.AsCatalog(m.client)
+	if !ok {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	tags, err := m.client.List(ctx)
+	tags, err := cat.List(ctx)
 	if err != nil {
 		return
 	}
@@ -920,6 +952,8 @@ func (m *Model) refreshLocalModels() {
 	m.localModels = names
 }
 
+// messagesForChat builds the request message list. With KeepHistory off, only
+// the system message (if any) and the latest user turn are sent.
 func (m *Model) messagesForChat() []ollama.Message {
 	if m.session.KeepHistory {
 		return append([]ollama.Message(nil), m.history...)
@@ -982,9 +1016,10 @@ func (m *Model) copyCodeBlock(index int) {
 	m.setNotice("no code block to copy")
 }
 
-func runStream(ctx context.Context, client *ollama.Client, model string, msgs []ollama.Message, opts ollama.ChatOptions, ch chan<- streamEvent) {
+// runStream bridges client.StreamChat onto the events channel for waitStreamEvent.
+func runStream(ctx context.Context, client Backend, model string, msgs []ollama.Message, opts ollama.ChatOptions, ch chan<- streamEvent) {
 	defer close(ch)
-	err := client.StreamChat(ctx, model, msgs, opts, func(chunk ollama.Chunk) error {
+	err := client.StreamChat(ctx, ollama.ChatRequest{Model: model, Messages: msgs, Options: opts}, func(chunk ollama.Chunk) error {
 		thinking := chunk.Message.Thinking
 		content := chunk.Message.Content
 		if thinking != "" || content != "" {
@@ -1024,6 +1059,7 @@ func runStream(ctx context.Context, client *ollama.Client, model string, msgs []
 	}
 }
 
+// waitStreamEvent returns a Tea command that blocks until the next streamEvent.
 func waitStreamEvent(ch <-chan streamEvent) tea.Cmd {
 	if ch == nil {
 		return nil
@@ -1057,6 +1093,8 @@ func (m *Model) cancelStream() {
 	}
 }
 
+// finalizeStream commits the in-flight assistant markdown into history and the
+// frozen transcript (Glamour render).
 func (m *Model) finalizeStream(evalCount int) {
 	content := m.streamRaw
 	if content != "" {
@@ -1071,7 +1109,7 @@ func (m *Model) finalizeStream(evalCount int) {
 			toks = estimateTokens(content)
 			approx = true
 		}
-		m.transcript += m.roleHeader("Assistant", asstStyle, toks, approx) + rendered + "\n\n"
+		m.transcript += m.roleHeader(m.assistantLabel(), m.styles.assistant, toks, approx) + rendered + "\n\n"
 	}
 	m.streamRaw = ""
 	m.streaming = false
@@ -1079,14 +1117,18 @@ func (m *Model) finalizeStream(evalCount int) {
 
 func (m *Model) roleHeader(label string, style lipgloss.Style, tokens int, approx bool) string {
 	line := style.Render(label)
-	if tokens > 0 {
+	if m.showTokens() && tokens > 0 {
 		suffix := fmt.Sprintf(" · %d tok", tokens)
 		if approx {
 			suffix = fmt.Sprintf(" · ~%d tok", tokens)
 		}
-		line += statusStyle.Render(suffix)
+		line += m.styles.status.Render(suffix)
 	}
-	return line + "\n" + m.horizontalRule() + "\n"
+	out := line + "\n"
+	if m.showRules() {
+		out += m.horizontalRule() + "\n"
+	}
+	return out
 }
 
 func (m *Model) horizontalRule() string {
@@ -1097,7 +1139,7 @@ func (m *Model) horizontalRule() string {
 	if w < 8 {
 		w = 40
 	}
-	return ruleStyle.Render(strings.Repeat("─", w))
+	return m.styles.rule.Render(strings.Repeat("─", w))
 }
 
 // estimateTokens is a rough char-based estimate when Ollama has not reported counts yet.
@@ -1109,14 +1151,20 @@ func estimateTokens(s string) int {
 	return (n + 3) / 4
 }
 
+// refreshViewport rebuilds the transcript + live assistant pane.
+//
+// force=true always re-renders with Glamour (resize, turn complete). force=false
+// uses RenderThrottled so token floods do not re-parse markdown every tick;
+// if the throttle skips and the viewport is still empty, fall through to a
+// full render so the first paint is not blank.
 func (m *Model) refreshViewport(force bool) {
 	var body strings.Builder
 	body.WriteString(m.transcript)
 	if m.streaming || m.streamRaw != "" {
 		toks := estimateTokens(m.streamRaw)
-		body.WriteString(m.roleHeader("Assistant", asstStyle, toks, true))
+		body.WriteString(m.roleHeader(m.assistantLabel(), m.styles.assistant, toks, true))
 		if m.streamRaw == "" {
-			body.WriteString(statusStyle.Render("…"))
+			body.WriteString(m.styles.status.Render("…"))
 		} else {
 			var rendered string
 			var err error
@@ -1176,6 +1224,48 @@ func (m *Model) ApplyCancel() {
 
 // Streaming reports whether a generation is in flight.
 func (m *Model) Streaming() bool { return m.streaming }
+
+func (m Model) showTokens() bool {
+	if m.cfg.Display == nil {
+		return true
+	}
+	return m.cfg.Display.ShowTokens
+}
+
+func (m Model) showContext() bool {
+	if m.cfg.Display == nil {
+		return true
+	}
+	return m.cfg.Display.ShowContext
+}
+
+func (m Model) showWelcome() bool {
+	if m.cfg.Display == nil {
+		return true
+	}
+	return m.cfg.Display.ShowWelcome
+}
+
+func (m Model) showRules() bool {
+	if m.cfg.Display == nil {
+		return true
+	}
+	return m.cfg.Display.ShowRules
+}
+
+func (m Model) userLabel() string {
+	if m.cfg.Display != nil && m.cfg.Display.UserLabel != "" {
+		return m.cfg.Display.UserLabel
+	}
+	return "You"
+}
+
+func (m Model) assistantLabel() string {
+	if m.cfg.Display != nil && m.cfg.Display.AssistantLabel != "" {
+		return m.cfg.Display.AssistantLabel
+	}
+	return "Assistant"
+}
 
 // StreamRaw returns the in-progress assistant markdown.
 func (m *Model) StreamRaw() string { return m.streamRaw }

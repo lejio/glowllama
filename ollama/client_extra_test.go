@@ -27,7 +27,7 @@ func TestStreamChatSendsOptionsAndFormat(t *testing.T) {
 		Format:  "json",
 		Think:   true,
 	}
-	err := c.StreamChat(context.Background(), "m", []Message{{Role: "user", Content: "hi"}}, opts, func(Chunk) error {
+	err := c.StreamChat(context.Background(), ChatRequest{Model: "m", Messages: []Message{{Role: "user", Content: "hi"}}, Options: opts}, func(Chunk) error {
 		return nil
 	})
 	if err != nil {

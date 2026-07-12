@@ -1,0 +1,25 @@
+# Default dark theme. Seeded into ~/.config/glowllama/themes/ on first run.
+# Edit this file (or the copy under your config dir) to customize chrome colors.
+
+name: dark
+base: dark
+code_bg: "#1e1e2e"
+chroma_name: glowllama-dark
+chrome:
+  title: "212"
+  status: "244"
+  user: "39"
+  assistant: "212"
+  error: "196"
+  help: "241"
+  rule: "238"
+  suggest: "244"
+  suggest_active: "212"
+  spinner: "212"
+  meter: "244"
+  meter_warn: "208"
+  input_bg: "236"
+  input_prompt: "212"
+  input_placeholder: "240"
+  input_blur_prompt: "244"
+  input_blur_text: "245"

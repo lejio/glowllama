@@ -9,12 +9,13 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 
-	"github.com/geneni/glowllama/internal/ollama"
-	"github.com/geneni/glowllama/internal/render"
+	"github.com/geneni/glowllama/ollama"
+	"github.com/geneni/glowllama/render"
 )
 
 func newTestModel(t *testing.T) *Model {
 	t.Helper()
+	ensureUITestThemes(t)
 	r, err := render.New(render.Options{Style: "dark", Width: 60})
 	if err != nil {
 		t.Fatal(err)
@@ -24,6 +25,8 @@ func newTestModel(t *testing.T) *Model {
 	return &Model{
 		cfg:      Config{Model: "test"},
 		renderer: r,
+		registry: newCommandRegistry(nil),
+		styles:   stylesForTheme("dark"),
 		history:  nil,
 		session:  newSession(),
 		textarea: ta,
@@ -327,7 +330,7 @@ func TestBareCYDoesNotCopy(t *testing.T) {
 func TestRoleHeaderIncludesRule(t *testing.T) {
 	m := newTestModel(t)
 	m.width = 40
-	h := m.roleHeader("You", userStyle, 12, true)
+	h := m.roleHeader("You", m.styles.user, 12, true)
 	if !strings.Contains(h, "You") {
 		t.Fatalf("missing label: %q", h)
 	}

@@ -1,0 +1,25 @@
+# Nord — Arctic, bluish dark palette (nordtheme.com).
+# Install into the themes dir from `glowllama help`, then: glowllama -s nord
+
+name: nord
+base: dark
+code_bg: "#2e3440"
+chroma_name: glowllama-nord
+chrome:
+  title: "#88c0d0"
+  status: "#4c566a"
+  user: "#81a1c1"
+  assistant: "#88c0d0"
+  error: "#bf616a"
+  help: "#4c566a"
+  rule: "#3b4252"
+  suggest: "#4c566a"
+  suggest_active: "#8fbcbb"
+  spinner: "#88c0d0"
+  meter: "#4c566a"
+  meter_warn: "#ebcb8b"
+  input_bg: "#3b4252"
+  input_prompt: "#88c0d0"
+  input_placeholder: "#4c566a"
+  input_blur_prompt: "#4c566a"
+  input_blur_text: "#d8dee9"

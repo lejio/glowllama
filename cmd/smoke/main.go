@@ -7,8 +7,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/geneni/glowllama/internal/ollama"
-	"github.com/geneni/glowllama/internal/render"
+	"github.com/geneni/glowllama/ollama"
+	"github.com/geneni/glowllama/render"
 )
 
 func main() {
@@ -27,9 +27,12 @@ func main() {
 	}
 
 	var raw strings.Builder
-	err := client.StreamChat(context.Background(), model, []ollama.Message{
-		{Role: "user", Content: "Reply with one short sentence using **bold** markdown."},
-	}, ollama.ChatOptions{}, func(chunk ollama.Chunk) error {
+	err := client.StreamChat(context.Background(), ollama.ChatRequest{
+		Model: model,
+		Messages: []ollama.Message{
+			{Role: "user", Content: "Reply with one short sentence using **bold** markdown."},
+		},
+	}, func(chunk ollama.Chunk) error {
 		raw.WriteString(chunk.Message.Content)
 		return nil
 	})
