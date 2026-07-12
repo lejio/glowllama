@@ -102,10 +102,6 @@ func (r *commandRegistry) topLevelEntries() []suggestEntry {
 	out := make([]suggestEntry, 0, len(r.commands)*2)
 	seen := make(map[string]bool)
 	for _, c := range r.commands {
-		usage := c.Usage
-		if usage == "" {
-			usage = c.Names[0]
-		}
 		for _, name := range c.Names {
 			if seen[name] {
 				continue

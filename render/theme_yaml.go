@@ -41,26 +41,7 @@ type chromeFile struct {
 }
 
 func (c chromeFile) toChrome() Chrome {
-	return Chrome{
-		Title:            c.Title,
-		Status:           c.Status,
-		User:             c.User,
-		Assistant:        c.Assistant,
-		Error:            c.Error,
-		Help:             c.Help,
-		Rule:             c.Rule,
-		Suggest:          c.Suggest,
-		SuggestActive:    c.SuggestActive,
-		Spinner:          c.Spinner,
-		Meter:            c.Meter,
-		MeterWarn:        c.MeterWarn,
-		InputBG:          c.InputBG,
-		InputPrompt:      c.InputPrompt,
-		InputPlaceholder: c.InputPlaceholder,
-		InputText:        c.InputText,
-		InputBlurPrompt:  c.InputBlurPrompt,
-		InputBlurText:    c.InputBlurText,
-	}
+	return Chrome(c)
 }
 
 // ParseThemeYAML decodes a theme pack from YAML bytes.
