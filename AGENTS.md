@@ -30,7 +30,7 @@ It is **not** a fork of Glow or Ollama.
 | `extension` | Drop-in pack manifest, recipes, sidecar client + tool runner |
 | `agent` | Agent registry + entry dispatch (`builtin:echo`, `sidecar:…`) |
 | `render` | Glamour prose, YAML theme registry, Chroma panels |
-| `internal/config` | Config dir seed, themes + extensions loading |
+| `internal/config` | Config dir seed, `config.yaml` (see CONFIG.md), themes + extensions loading |
 | `internal/provider` | Built-in provider registry (`ollama`, `openai` stub) |
 | `internal/ui` | Bubble Tea model + slash-command registry |
 | `themes/` | Canonical YAML theme packs |
@@ -47,6 +47,8 @@ go run . list
 ```
 
 Env: `OLLAMA_HOST`, `OLLAMA_MODEL`, `GLOWLLAMA_STYLE`, `GLOWLLAMA_WIDTH`, `GLOWLLAMA_CONFIG_DIR`.
+
+User prefs: [CONFIG.md](CONFIG.md) (`config.yaml` host/model/session/ui). Themes: [THEME.md](THEME.md). Extensions: [EXTENSION.md](EXTENSION.md).
 
 ## Test
 

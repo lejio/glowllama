@@ -176,3 +176,85 @@ func TestParseGlobalEnvOverridesConfig(t *testing.T) {
 		t.Fatalf("env override: %+v", cfg)
 	}
 }
+
+func TestParseGlobalHostModelSessionUI(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("GLOWLLAMA_CONFIG_DIR", tmp)
+	t.Setenv("GLOWLLAMA_STYLE", "")
+	t.Setenv("GLOWLLAMA_WIDTH", "")
+	t.Setenv("GLOWLLAMA_PROVIDER", "")
+	t.Setenv("OLLAMA_HOST", "")
+	t.Setenv("OLLAMA_MODEL", "")
+	_ = os.Unsetenv("OLLAMA_HOST")
+	_ = os.Unsetenv("OLLAMA_MODEL")
+	render.ClearThemesForTest()
+
+	if err := os.MkdirAll(filepath.Join(tmp, "themes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := parseGlobal(nil); err != nil { // seed
+		t.Fatal(err)
+	}
+	body := []byte(`
+style: dark
+host: http://cfg-host:11434
+model: from-config:7b
+session:
+  system: "sys"
+  verbose: false
+  options:
+    num_ctx: 2048
+ui:
+  show_tokens: false
+  show_context: false
+  user_label: Human
+  assistant_label: Agent
+`)
+	if err := os.WriteFile(filepath.Join(tmp, "config.yaml"), body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	render.ClearThemesForTest()
+
+	cfg, _, err := parseGlobal(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Host != "http://cfg-host:11434" {
+		t.Fatalf("Host = %q", cfg.Host)
+	}
+	if cfg.Model != "from-config:7b" {
+		t.Fatalf("Model = %q", cfg.Model)
+	}
+	if cfg.Session.System != "sys" || cfg.Session.Verbose {
+		t.Fatalf("Session = %+v", cfg.Session)
+	}
+	if cfg.UI.ShowTokens || cfg.UI.ShowContext {
+		t.Fatalf("UI = %+v", cfg.UI)
+	}
+	if cfg.UI.UserLabel != "Human" || cfg.UI.AssistantLabel != "Agent" {
+		t.Fatalf("labels = %+v", cfg.UI)
+	}
+
+	t.Setenv("OLLAMA_HOST", "http://env-host:1")
+	t.Setenv("OLLAMA_MODEL", "from-env")
+	render.ClearThemesForTest()
+	cfg, _, err = parseGlobal(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Host != "http://env-host:1" || cfg.Model != "from-env" {
+		t.Fatalf("env override host/model: host=%q model=%q", cfg.Host, cfg.Model)
+	}
+
+	cfg, _, err = parseGlobal([]string{"-host", "http://flag-host:2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Host != "http://flag-host:2" {
+		t.Fatalf("flag host = %q", cfg.Host)
+	}
+	if cfg.Model != "from-env" {
+		t.Fatalf("model should stay from env, got %q", cfg.Model)
+	}
+}
+

@@ -2,7 +2,9 @@
 // extension loading, provider selection, and subcommands (run, list, show, ps,
 // extension). Interactive chat lives in internal/ui; this package only wires it.
 //
-// Precedence for style/width/provider: config.yaml < env < flags.
+// Precedence for style/width/provider/host: config.yaml < env < flags.
+// Model: config.yaml < OLLAMA_MODEL < DefaultModel (argv model still wins for TUI).
+// session: / ui: come from config.yaml only (session seeded; /set overrides live).
 package cli
 
 import (
@@ -24,16 +26,21 @@ import (
 	"github.com/geneni/glowllama/internal/ui"
 )
 
-// DefaultModel is used when neither argv nor OLLAMA_MODEL picks a model.
+// DefaultModel is used when neither config, argv, nor OLLAMA_MODEL picks a model.
 const DefaultModel = "qwen3-coder:30b"
+
+const defaultHost = "http://localhost:11434"
 
 // Config holds shared CLI options for subcommands and the TUI.
 type Config struct {
 	Style         string
 	Width         int
 	Host          string
+	Model         string // resolved default model (config → env → DefaultModel)
 	Provider      string
 	AllowSidecars bool
+	Session       config.ResolvedSession
+	UI            config.ResolvedUI
 	Stdout        io.Writer
 	Stderr        io.Writer
 	ExtraCommands []ui.Command
@@ -55,7 +62,7 @@ func Root(args []string) error {
 	}
 
 	if len(rest) == 0 {
-		return RunTUI(cfg, defaultModel())
+		return RunTUI(cfg, cfg.Model)
 	}
 
 	cmd := rest[0]
@@ -84,8 +91,11 @@ func Root(args []string) error {
 func parseGlobal(args []string) (Config, []string, error) {
 	cfg := Config{
 		Width:    0,
-		Host:     envOr("OLLAMA_HOST", "http://localhost:11434"),
+		Host:     defaultHost,
+		Model:    DefaultModel,
 		Provider: "ollama",
+		Session:  config.File{}.ResolveSession(),
+		UI:       config.File{}.ResolveUI(),
 	}
 
 	// 1) Seed config dir (config.yaml + themes + extensions/) if missing.
@@ -109,7 +119,7 @@ func parseGlobal(args []string) (Config, []string, error) {
 	}
 	cfg.Packs = packs
 
-	// 4) config.yaml defaults.
+	// 4) config.yaml defaults (before env/flags).
 	if file, err := config.Load(); err != nil {
 		fmt.Fprintf(os.Stderr, "glowllama: config: %v\n", err)
 	} else {
@@ -122,7 +132,15 @@ func parseGlobal(args []string) (Config, []string, error) {
 		if file.Provider != "" {
 			cfg.Provider = file.Provider
 		}
+		if file.Host != "" {
+			cfg.Host = file.Host
+		}
+		if file.Model != "" {
+			cfg.Model = file.Model
+		}
 		cfg.AllowSidecars = file.AllowSidecars
+		cfg.Session = file.ResolveSession()
+		cfg.UI = file.ResolveUI()
 	}
 	if cfg.Style == "" {
 		cfg.Style = "dark"
@@ -142,6 +160,12 @@ func parseGlobal(args []string) (Config, []string, error) {
 	}
 	if v := os.Getenv("GLOWLLAMA_PROVIDER"); v != "" {
 		cfg.Provider = v
+	}
+	if v := os.Getenv("OLLAMA_HOST"); v != "" {
+		cfg.Host = v
+	}
+	if v := os.Getenv("OLLAMA_MODEL"); v != "" {
+		cfg.Model = v
 	}
 	if v := os.Getenv("GLOWLLAMA_ALLOW_SIDECARS"); v != "" {
 		if b, ok := parseBoolEnv(v); ok {
@@ -221,8 +245,11 @@ func parseBoolEnv(v string) (bool, bool) {
 	}
 }
 
-func defaultModel() string {
-	return envOr("OLLAMA_MODEL", DefaultModel)
+func defaultModel(cfg Config) string {
+	if cfg.Model != "" {
+		return cfg.Model
+	}
+	return DefaultModel
 }
 
 func printHelp(w io.Writer) {
@@ -251,10 +278,10 @@ Environment:
   GLOWLLAMA_PROVIDER, GLOWLLAMA_ALLOW_SIDECARS, GLOWLLAMA_CONFIG_DIR
 
 Config:
-  %s/config.yaml          defaults (style, provider, allow_sidecars, width)
+  %s/config.yaml          defaults (see CONFIG.md)
   %s/themes/*.yaml        theme packs
   %s/extensions/*/        drop-in extension packs
-`, envOr("GLOWLLAMA_STYLE", "dark"), envOr("OLLAMA_HOST", "http://localhost:11434"), envOr("GLOWLLAMA_PROVIDER", "ollama"),
+`, envOr("GLOWLLAMA_STYLE", "dark"), envOr("OLLAMA_HOST", defaultHost), envOr("GLOWLLAMA_PROVIDER", "ollama"),
 		cfgDirHelp(), cfgDirHelp(), cfgDirHelp())
 }
 

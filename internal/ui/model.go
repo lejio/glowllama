@@ -59,6 +59,37 @@ type Config struct {
 	Host          string
 	Client        Backend
 	ExtraCommands []Command // optional commands merged at New (extensions)
+
+	// Display comes from config.yaml ui:. Nil means built-in defaults
+	// (all show_* true, labels You/Assistant).
+	Display *DisplayConfig
+
+	// SessionSeed comes from config.yaml session:. Nil means built-in
+	// session defaults (verbose/word_wrap/keep_history true).
+	SessionSeed *SessionSeed
+}
+
+// DisplayConfig controls TUI chrome text and visibility (not theme colors).
+type DisplayConfig struct {
+	ShowTokens       bool
+	ShowContext      bool
+	ShowWelcome      bool
+	ShowRules        bool
+	UserLabel        string
+	AssistantLabel   string
+	InputPlaceholder string // empty → built-in placeholder
+}
+
+// SessionSeed initializes the interactive session from config.yaml.
+type SessionSeed struct {
+	System      string
+	Options     map[string]any
+	Format      string
+	Verbose     bool
+	WordWrap    bool
+	KeepHistory bool
+	Think       *bool
+	ThinkLevel  string
 }
 
 // Model is the Bubble Tea chat application: transcript viewport, slash-aware
@@ -139,7 +170,11 @@ func New(cfg Config) (*Model, error) {
 	}
 
 	ta := textarea.New()
-	ta.Placeholder = "Ask anything… (/help for commands)"
+	placeholder := "Ask anything… (/help for commands)"
+	if cfg.Display != nil && strings.TrimSpace(cfg.Display.InputPlaceholder) != "" {
+		placeholder = cfg.Display.InputPlaceholder
+	}
+	ta.Placeholder = placeholder
 	ta.Focus()
 	ta.Prompt = "❯ "
 	ta.CharLimit = 0
@@ -156,6 +191,7 @@ func New(cfg Config) (*Model, error) {
 	sp.Spinner = spinner.Dot
 	sp.Style = styles.spinner
 
+	sess := sessionFromSeed(cfg.SessionSeed)
 	m := &Model{
 		cfg:      cfg,
 		client:   client,
@@ -164,8 +200,14 @@ func New(cfg Config) (*Model, error) {
 		styles:   styles,
 		textarea: ta,
 		spinner:  sp,
-		session:  newSession(),
+		session:  sess,
 		histIdx:  -1,
+	}
+	if sess.System != "" {
+		m.history = []ollama.Message{{Role: "system", Content: sess.System}}
+	}
+	if n := numCtxFromOptions(sess.Options); n > 0 {
+		m.ctxMax = n
 	}
 	m.fetchAndRefreshContextMax()
 	m.refreshLocalModels()
@@ -388,8 +430,10 @@ func (m Model) View() string {
 	}
 	var b strings.Builder
 	b.WriteString(m.styles.title.Render("glowllama") + "  " + m.styles.status.Render(m.cfg.Model))
-	if meter := m.contextMeterView(); meter != "" {
-		b.WriteString("  " + meter)
+	if m.showContext() {
+		if meter := m.contextMeterView(); meter != "" {
+			b.WriteString("  " + meter)
+		}
 	}
 	b.WriteString("\n")
 	b.WriteString(m.viewport.View())
@@ -414,6 +458,9 @@ func (m Model) View() string {
 }
 
 func (m Model) welcome() string {
+	if !m.showWelcome() {
+		return ""
+	}
 	return m.styles.help.Render(fmt.Sprintf(
 		"Connected to Ollama · chatting with %s\nMarkdown streams live via Glamour (Glow's renderer).\nType /help for commands · \"\"\" … \"\"\" for multiline.\n",
 		m.cfg.Model,
@@ -467,7 +514,7 @@ func (m *Model) startPrompt(prompt string) (tea.Model, tea.Cmd) {
 	m.syncTextareaHeight()
 	m.history = append(m.history, ollama.Message{Role: "user", Content: prompt})
 
-	userBlock := m.roleHeader("You", m.styles.user, estimateTokens(prompt), true) + prompt + "\n\n"
+	userBlock := m.roleHeader(m.userLabel(), m.styles.user, estimateTokens(prompt), true) + prompt + "\n\n"
 	m.transcript += userBlock
 
 	m.streaming = true
@@ -1062,7 +1109,7 @@ func (m *Model) finalizeStream(evalCount int) {
 			toks = estimateTokens(content)
 			approx = true
 		}
-		m.transcript += m.roleHeader("Assistant", m.styles.assistant, toks, approx) + rendered + "\n\n"
+		m.transcript += m.roleHeader(m.assistantLabel(), m.styles.assistant, toks, approx) + rendered + "\n\n"
 	}
 	m.streamRaw = ""
 	m.streaming = false
@@ -1070,14 +1117,18 @@ func (m *Model) finalizeStream(evalCount int) {
 
 func (m *Model) roleHeader(label string, style lipgloss.Style, tokens int, approx bool) string {
 	line := style.Render(label)
-	if tokens > 0 {
+	if m.showTokens() && tokens > 0 {
 		suffix := fmt.Sprintf(" · %d tok", tokens)
 		if approx {
 			suffix = fmt.Sprintf(" · ~%d tok", tokens)
 		}
 		line += m.styles.status.Render(suffix)
 	}
-	return line + "\n" + m.horizontalRule() + "\n"
+	out := line + "\n"
+	if m.showRules() {
+		out += m.horizontalRule() + "\n"
+	}
+	return out
 }
 
 func (m *Model) horizontalRule() string {
@@ -1111,7 +1162,7 @@ func (m *Model) refreshViewport(force bool) {
 	body.WriteString(m.transcript)
 	if m.streaming || m.streamRaw != "" {
 		toks := estimateTokens(m.streamRaw)
-		body.WriteString(m.roleHeader("Assistant", m.styles.assistant, toks, true))
+		body.WriteString(m.roleHeader(m.assistantLabel(), m.styles.assistant, toks, true))
 		if m.streamRaw == "" {
 			body.WriteString(m.styles.status.Render("…"))
 		} else {
@@ -1173,6 +1224,48 @@ func (m *Model) ApplyCancel() {
 
 // Streaming reports whether a generation is in flight.
 func (m *Model) Streaming() bool { return m.streaming }
+
+func (m Model) showTokens() bool {
+	if m.cfg.Display == nil {
+		return true
+	}
+	return m.cfg.Display.ShowTokens
+}
+
+func (m Model) showContext() bool {
+	if m.cfg.Display == nil {
+		return true
+	}
+	return m.cfg.Display.ShowContext
+}
+
+func (m Model) showWelcome() bool {
+	if m.cfg.Display == nil {
+		return true
+	}
+	return m.cfg.Display.ShowWelcome
+}
+
+func (m Model) showRules() bool {
+	if m.cfg.Display == nil {
+		return true
+	}
+	return m.cfg.Display.ShowRules
+}
+
+func (m Model) userLabel() string {
+	if m.cfg.Display != nil && m.cfg.Display.UserLabel != "" {
+		return m.cfg.Display.UserLabel
+	}
+	return "You"
+}
+
+func (m Model) assistantLabel() string {
+	if m.cfg.Display != nil && m.cfg.Display.AssistantLabel != "" {
+		return m.cfg.Display.AssistantLabel
+	}
+	return "Assistant"
+}
 
 // StreamRaw returns the in-progress assistant markdown.
 func (m *Model) StreamRaw() string { return m.streamRaw }

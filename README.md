@@ -142,16 +142,24 @@ Fenced code is drawn as a full-width background panel. While a reply is in fligh
 
 ### Config, themes, and extensions
 
-On first run, glowllama seeds a config directory with `config.yaml` (`style: dark`, `provider: ollama`), `themes/dark.yaml` + `themes/light.yaml`, and an empty `extensions/` folder.
+On first run, glowllama seeds a config directory with `config.yaml`, `themes/dark.yaml` + `themes/light.yaml`, and an empty `extensions/` folder.
 
 On macOS the default seed path is `~/Library/Application Support/glowllama/`. If `~/.config/glowllama/` already exists, that directory is preferred. Override with `GLOWLLAMA_CONFIG_DIR`. `glowllama help` prints the resolved path.
 
 ```yaml
-# config.yaml (in the resolved config dir)
+# config.yaml (in the resolved config dir) — see CONFIG.md for the full schema
 style: dark
 provider: ollama
-allow_sidecars: false   # required true + sidecar_sha256 to run extension binaries
-width: 100
+host: http://localhost:11434
+model: qwen3-coder:30b
+allow_sidecars: false
+session:
+  verbose: true
+ui:
+  show_tokens: true
+  show_context: true
+  user_label: "You"
+  assistant_label: "Assistant"
 ```
 
 ```bash
@@ -163,7 +171,7 @@ cp -R examples/extensions/hello ~/.config/glowllama/extensions/hello
 glowllama extension list
 ```
 
-See [THEME.md](THEME.md) for themes and [EXTENSION.md](EXTENSION.md) for providers, packs, agents, and the sidecar protocol.
+See [CONFIG.md](CONFIG.md) for `config.yaml`, [THEME.md](THEME.md) for themes, and [EXTENSION.md](EXTENSION.md) for providers, packs, agents, and the sidecar protocol.
 
 ## Develop
 

@@ -57,7 +57,7 @@ func cmdRun(cfg Config, args []string) error {
 			return err
 		}
 	}
-	parsed := ParseRunArgs(args, defaultModel(), tags)
+	parsed := ParseRunArgs(args, defaultModel(cfg), tags)
 	if parsed.TUI {
 		return RunTUI(cfg, parsed.Model)
 	}
@@ -77,6 +77,25 @@ func RunTUI(cfg Config, model string) error {
 		Host:          cfg.Host,
 		Client:        client,
 		ExtraCommands: cfg.ExtraCommands,
+		Display: &ui.DisplayConfig{
+			ShowTokens:       cfg.UI.ShowTokens,
+			ShowContext:      cfg.UI.ShowContext,
+			ShowWelcome:      cfg.UI.ShowWelcome,
+			ShowRules:        cfg.UI.ShowRules,
+			UserLabel:        cfg.UI.UserLabel,
+			AssistantLabel:   cfg.UI.AssistantLabel,
+			InputPlaceholder: cfg.UI.InputPlaceholder,
+		},
+		SessionSeed: &ui.SessionSeed{
+			System:      cfg.Session.System,
+			Options:     cfg.Session.Options,
+			Format:      cfg.Session.Format,
+			Verbose:     cfg.Session.Verbose,
+			WordWrap:    cfg.Session.WordWrap,
+			KeepHistory: cfg.Session.KeepHistory,
+			Think:       cfg.Session.Think,
+			ThinkLevel:  cfg.Session.ThinkLevel,
+		},
 	})
 	if err != nil {
 		return err
