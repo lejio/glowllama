@@ -8,19 +8,42 @@ interface Props {
 
 const { pages, currentSlug } = Astro.props;
 const sorted = [...pages].sort((a, b) => a.data.order - b.data.order);
+
+const items = [
+  { href: '/docs', id: 'overview', title: 'Overview', current: !currentSlug },
+  ...sorted.map((page) => ({
+    href: `/docs/${page.id}`,
+    id: page.id,
+    title: page.data.title,
+    current: currentSlug === page.id,
+  })),
+];
 ---
 
-<nav class="docs-nav" aria-label="Documentation">
-  <p class="docs-nav__label">Docs</p>
-  <a href="/docs" aria-current={!currentSlug ? 'page' : undefined}>Overview</a>
-  {
-    sorted.map((page) => (
-      <a
-        href={`/docs/${page.id}`}
-        aria-current={currentSlug === page.id ? 'page' : undefined}
-      >
-        {page.data.title}
-      </a>
-    ))
-  }
-</nav>
+<aside class="docs-nav" aria-label="Documentation">
+  <p class="docs-nav__label" transition:name="docs-nav-heading" transition:animate="none">
+    Docs
+  </p>
+  <div class="docs-nav__list">
+    {
+      items.map((item) => (
+        <a href={item.href} aria-current={item.current ? 'page' : undefined}>
+          {item.current && (
+            <span
+              class="docs-nav__highlight"
+              aria-hidden="true"
+              transition:name="docs-nav-highlight"
+            />
+          )}
+          <span
+            class="docs-nav__text"
+            transition:name={`docs-nav-label-${item.id}`}
+            transition:animate="none"
+          >
+            {item.title}
+          </span>
+        </a>
+      ))
+    }
+  </div>
+</aside>

@@ -323,9 +323,8 @@ button {
 .docs-nav {
   position: sticky;
   top: calc(var(--header-height) + 1rem);
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
+  width: 220px;
+  max-width: 100%;
 }
 
 .docs-nav__label {
@@ -337,83 +336,97 @@ button {
   margin: 0 0 0.5rem;
 }
 
-.docs-nav a {
+.docs-nav__list {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
+.docs-nav__highlight {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: 8px;
+  background: var(--color-surface-strong);
+  pointer-events: none;
+}
+
+.docs-nav__list a {
+  position: relative;
+  z-index: 1;
   display: block;
   padding: 0.4rem 0.65rem;
   border-radius: 8px;
   color: var(--color-muted);
   font-size: 0.925rem;
+  /* Same weight for every item — bolding the active link was shifting the nav. */
+  font-weight: 500;
 }
 
-.docs-nav a:hover {
+.docs-nav__text {
+  position: relative;
+  z-index: 1;
+  display: inline-block;
+  view-transition-class: docs-nav-label;
+}
+
+.docs-nav__list a:hover {
   color: var(--color-fg);
   background: var(--color-surface);
-  opacity: 1;
 }
 
-.docs-nav a[aria-current='page'] {
+.docs-nav__list a[aria-current='page'] {
   color: var(--color-fg);
-  background: var(--color-surface-strong);
-  opacity: 1;
-  font-weight: 500;
+  background: transparent;
+}
+
+.docs-nav__list a[aria-current='page']:hover {
+  background: transparent;
+}
+
+/* Fade only — no size/position morph between hub and articles */
+::view-transition-group(docs-content) {
+  animation: none;
+}
+
+/* Pill slides underneath nav labels for the whole transition. */
+::view-transition-group(docs-nav-highlight) {
+  z-index: 0;
+  animation-duration: 240ms;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+::view-transition-old(docs-nav-highlight),
+::view-transition-new(docs-nav-highlight) {
+  animation: none;
+  height: 100%;
+}
+
+/* Labels stay put above the pill (explicit names + class for future pages). */
+::view-transition-group(.docs-nav-label),
+::view-transition-group(docs-nav-heading),
+::view-transition-group(docs-nav-label-overview),
+::view-transition-group(docs-nav-label-getting-started),
+::view-transition-group(docs-nav-label-usage),
+::view-transition-group(docs-nav-label-cli),
+::view-transition-group(docs-nav-label-slash-commands),
+::view-transition-group(docs-nav-label-configuration),
+::view-transition-group(docs-nav-label-themes),
+::view-transition-group(docs-nav-label-extensions) {
+  z-index: 1;
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(docs-nav-highlight) {
+    animation: none;
+  }
 }
 
 .docs-article {
   min-width: 0;
   max-width: 720px;
-}
-
-.docs-hub {
-  padding: 3rem 0 4rem;
-}
-
-.docs-hub__title {
-  font-family: var(--font-display);
-  font-size: clamp(2rem, 4vw, 2.5rem);
-  font-weight: 600;
-  letter-spacing: -0.03em;
-  margin: 0 0 0.75rem;
-}
-
-.docs-hub__lead {
-  max-width: 36rem;
-  margin: 0 0 2.5rem;
-  color: var(--color-muted);
-  font-size: 1.05rem;
-}
-
-.docs-cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 1rem;
-}
-
-.docs-card {
-  display: block;
-  padding: 1.25rem 1.35rem;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-panel);
-  background: var(--color-bg);
-  transition: background 0.15s ease;
-}
-
-.docs-card:hover {
-  background: var(--color-surface);
-  opacity: 1;
-}
-
-.docs-card h2 {
-  font-family: var(--font-display);
-  font-size: 1.05rem;
-  font-weight: 600;
-  margin: 0 0 0.4rem;
-  letter-spacing: -0.01em;
-}
-
-.docs-card p {
-  margin: 0;
-  color: var(--color-muted);
-  font-size: 0.925rem;
 }
 
 .prose {
@@ -582,15 +595,19 @@ button {
 
   .docs-nav {
     position: static;
-    flex-direction: row;
-    flex-wrap: wrap;
-    gap: 0.35rem;
+    width: auto;
     padding-bottom: 1rem;
     border-bottom: 1px solid var(--color-border);
   }
 
   .docs-nav__label {
     width: 100%;
+  }
+
+  .docs-nav__list {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 0.35rem;
   }
 
   .hero {

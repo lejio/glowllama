@@ -1,5 +1,6 @@
 ---
 import { getCollection, type CollectionEntry } from 'astro:content';
+import { fade } from 'astro:transitions';
 import BaseLayout from './BaseLayout.astro';
 import DocsNav from '../components/DocsNav.astro';
 
@@ -18,7 +19,11 @@ const pages = await getCollection('docs');
 <BaseLayout title={title} description={description} current="docs">
   <main class="container docs-layout">
     <DocsNav pages={pages} currentSlug={currentSlug} />
-    <article class="docs-article prose">
+    <article
+      class="docs-article prose"
+      transition:name="docs-content"
+      transition:animate={fade({ duration: '180ms' })}
+    >
       <slot />
       {
         (prev || next) && (

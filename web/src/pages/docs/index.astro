@@ -1,7 +1,6 @@
 ---
 import { getCollection } from 'astro:content';
-import BaseLayout from '../../layouts/BaseLayout.astro';
-import DocsNav from '../../components/DocsNav.astro';
+import DocsLayout from '../../layouts/DocsLayout.astro';
 
 const pages = (await getCollection('docs')).sort((a, b) => a.data.order - b.data.order);
 
@@ -29,29 +28,25 @@ const highlights = [
 ];
 ---
 
-<BaseLayout
-  title="Docs"
+<DocsLayout
+  title="Overview"
   description="Install glowllama, learn the TUI and CLI, configure themes and extensions."
-  current="docs"
+  next={pages[0] ?? null}
 >
-  <div class="container docs-layout">
-    <DocsNav pages={pages} />
-    <div class="docs-hub">
-      <h1 class="docs-hub__title">Documentation</h1>
-      <p class="docs-hub__lead">
-        Start with the quickstart, then dig into the CLI, slash commands, config, themes,
-        and extensions — with copy-paste examples throughout.
-      </p>
-      <div class="docs-cards">
-        {
-          highlights.map((card) => (
-            <a class="docs-card" href={card.href}>
-              <h2>{card.title}</h2>
-              <p>{card.description}</p>
-            </a>
-          ))
-        }
-      </div>
-    </div>
-  </div>
-</BaseLayout>
+  <h1>Overview</h1>
+  <p class="lead">
+    Start with the quickstart, then dig into the CLI, slash commands, config, themes, and
+    extensions — with copy-paste examples throughout.
+  </p>
+
+  <h2>Start here</h2>
+  <ul>
+    {
+      highlights.map((item) => (
+        <li>
+          <a href={item.href}>{item.title}</a> — {item.description}
+        </li>
+      ))
+    }
+  </ul>
+</DocsLayout>
