@@ -1,0 +1,26 @@
+---
+import type { CollectionEntry } from 'astro:content';
+
+interface Props {
+  pages: CollectionEntry<'docs'>[];
+  currentSlug?: string;
+}
+
+const { pages, currentSlug } = Astro.props;
+const sorted = [...pages].sort((a, b) => a.data.order - b.data.order);
+---
+
+<nav class="docs-nav" aria-label="Documentation">
+  <p class="docs-nav__label">Docs</p>
+  <a href="/docs" aria-current={!currentSlug ? 'page' : undefined}>Overview</a>
+  {
+    sorted.map((page) => (
+      <a
+        href={`/docs/${page.id}`}
+        aria-current={currentSlug === page.id ? 'page' : undefined}
+      >
+        {page.data.title}
+      </a>
+    ))
+  }
+</nav>

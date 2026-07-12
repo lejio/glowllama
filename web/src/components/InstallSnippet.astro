@@ -1,0 +1,34 @@
+---
+interface Props {
+  command?: string;
+}
+
+const { command = 'go install github.com/geneni/glowllama@latest' } = Astro.props;
+---
+
+<div class="install-snippet" data-install-root>
+  <code data-install>{command}</code>
+  <button type="button" class="install-snippet__copy" data-copy>Copy</button>
+</div>
+
+<script is:inline>
+  document.querySelectorAll('[data-install-root]').forEach((root) => {
+    const code = root.querySelector('[data-install]');
+    const button = root.querySelector('[data-copy]');
+    button?.addEventListener('click', async () => {
+      const text = code?.textContent?.trim() ?? '';
+      try {
+        await navigator.clipboard.writeText(text);
+        if (button instanceof HTMLButtonElement) {
+          const prev = button.textContent;
+          button.textContent = 'Copied';
+          setTimeout(() => {
+            button.textContent = prev;
+          }, 1500);
+        }
+      } catch {
+        // Clipboard may be unavailable; leave label unchanged.
+      }
+    });
+  });
+</script>

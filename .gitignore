@@ -7,9 +7,15 @@
 # Go
 /vendor/
 
+# Web (Astro)
+web/node_modules/
+web/dist/
+web/.astro/
+
 # IDE / OS
 .DS_Store
 .idea/
+.cache/
 .vscode/
 *.swp
 

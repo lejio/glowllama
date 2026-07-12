@@ -1,0 +1,57 @@
+---
+import { getCollection } from 'astro:content';
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import DocsNav from '../../components/DocsNav.astro';
+
+const pages = (await getCollection('docs')).sort((a, b) => a.data.order - b.data.order);
+
+const highlights = [
+  {
+    href: '/docs/getting-started',
+    title: 'Getting started',
+    description: 'Install glowllama, pull a model, and open your first chat.',
+  },
+  {
+    href: '/docs/configuration',
+    title: 'Configuration',
+    description: 'config.yaml schema, precedence, and ready-to-copy examples.',
+  },
+  {
+    href: '/docs/themes',
+    title: 'Themes',
+    description: 'Style Glamour markdown and TUI chrome with YAML packs.',
+  },
+  {
+    href: '/docs/extensions',
+    title: 'Extensions',
+    description: 'Install the hello pack and author declarative slash recipes.',
+  },
+];
+---
+
+<BaseLayout
+  title="Docs"
+  description="Install glowllama, learn the TUI and CLI, configure themes and extensions."
+  current="docs"
+>
+  <div class="container docs-layout">
+    <DocsNav pages={pages} />
+    <div class="docs-hub">
+      <h1 class="docs-hub__title">Documentation</h1>
+      <p class="docs-hub__lead">
+        Start with the quickstart, then dig into the CLI, slash commands, config, themes,
+        and extensions — with copy-paste examples throughout.
+      </p>
+      <div class="docs-cards">
+        {
+          highlights.map((card) => (
+            <a class="docs-card" href={card.href}>
+              <h2>{card.title}</h2>
+              <p>{card.description}</p>
+            </a>
+          ))
+        }
+      </div>
+    </div>
+  </div>
+</BaseLayout>

@@ -1,0 +1,96 @@
+---
+title: CLI
+description: Commands, flags, and environment variables for glowllama.
+order: 3
+---
+
+# CLI
+
+<p class="lead">glowllama is both an interactive TUI and a small set of HTTP-backed inspect commands. It never shells out to the <code>ollama</code> or <code>glow</code> CLIs for chat, list, show, or ps.</p>
+
+## Commands
+
+| Command | Behavior |
+|---------|----------|
+| *(none)* / `[model]` | Interactive TUI |
+| `run [model] [prompt…]` | One-shot Glamour print, or TUI if no prompt / known model only |
+| `list`, `ls` | Local models (`GET /api/tags`) |
+| `show <model> [topic]` | Model metadata |
+| `ps` | Running models (`GET /api/ps`) |
+| `extension list` | Installed drop-in extension packs |
+| `help` | Command help (includes resolved config path) |
+
+### Interactive
+
+```bash
+glowllama
+glowllama qwen3-coder:30b
+glowllama run qwen3-coder:30b          # TUI when model is known and no prompt
+```
+
+### One-shot render
+
+```bash
+glowllama run "say hi in markdown with a code fence"
+glowllama run qwen3-coder:30b "summarize TCP vs UDP in a table"
+glowllama -s light -w 100 run "print **bold** only"
+```
+
+### Inspect Ollama
+
+```bash
+glowllama list
+glowllama ls
+
+glowllama show qwen3-coder:30b
+glowllama show qwen3-coder:30b modelfile
+glowllama show qwen3-coder:30b parameters
+
+glowllama ps
+```
+
+### Extensions
+
+```bash
+glowllama extension list
+# alias:
+glowllama ext list
+```
+
+## Flags
+
+```bash
+glowllama -s dark -w 100 qwen3-coder:30b
+glowllama -host http://127.0.0.1:11434 list
+glowllama -provider ollama run "hello"
+```
+
+| Flag | Meaning |
+|------|---------|
+| `-s` | Theme name (must exist under `themes/`) |
+| `-w` | Wrap width (`0` = terminal width) |
+| `-host` | Ollama base URL |
+| `-provider` | Chat provider id (default `ollama`) |
+
+## Environment
+
+| Variable | Meaning |
+|----------|---------|
+| `OLLAMA_HOST` | Base URL (default `http://localhost:11434`) |
+| `OLLAMA_MODEL` | Default model if no arg is given |
+| `GLOWLLAMA_STYLE` | Default theme name |
+| `GLOWLLAMA_WIDTH` | Default wrap width |
+| `GLOWLLAMA_CONFIG_DIR` | Override config directory |
+| `GLOWLLAMA_PROVIDER` | Chat provider id |
+| `GLOWLLAMA_ALLOW_SIDECARS` | Allow extension sidecar binaries (`true`/`false`; default off) |
+
+Example remote host:
+
+```bash
+export OLLAMA_HOST=http://gpu-box.local:11434
+export OLLAMA_MODEL=llama3.2
+glowllama list
+glowllama
+```
+
+Flags and env override `config.yaml` for connection/style keys — full order in [Configuration](/docs/configuration).

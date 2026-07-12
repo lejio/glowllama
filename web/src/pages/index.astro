@@ -1,0 +1,76 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import InstallSnippet from '../components/InstallSnippet.astro';
+---
+
+<BaseLayout
+  title="glowllama"
+  description="Live Ollama chat in the terminal with Glamour markdown rendering."
+  current="home"
+>
+  <main>
+    <section class="hero">
+      <div class="container">
+        <h1 class="hero__brand">glowllama</h1>
+        <p class="hero__headline">Live Ollama chat with Glamour markdown</p>
+        <p class="hero__lead">
+          Stream replies over HTTP and watch markdown render as tokens arrive —
+          right in your terminal.
+        </p>
+        <div class="hero__install">
+          <InstallSnippet />
+        </div>
+        <div class="hero__actions">
+          <a class="btn btn--primary" href="/docs/getting-started">Get started</a>
+          <a class="btn btn--secondary" href="/docs">Docs</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--surface">
+      <div class="container">
+        <h2 class="section__title">Streaming markdown, not raw dumps</h2>
+        <div class="diff-block">
+          <p>
+            <code>ollama run</code> prints unfinished markdown. Glow only renders finished
+            documents. glowllama talks to Ollama’s HTTP API and re-renders the growing
+            reply with Glamour as it streams.
+          </p>
+          <pre><code># interactive TUI
+glowllama
+
+# one-shot → Glamour on stdout
+glowllama run "create a hello world script in Java"</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <h2 class="section__title">Built for daily local chat</h2>
+        <p class="section__lead">
+          Same session habits as Ollama, plus themes, config, and drop-in extensions.
+        </p>
+        <div class="feature-list">
+          <div class="feature-item">
+            <h3>Live Glamour render</h3>
+            <p>Throttled re-renders keep large models smooth while code fences and prose stay readable.</p>
+            <pre><code>glowllama -s dark -w 100 qwen3-coder:30b</code></pre>
+          </div>
+          <div class="feature-item">
+            <h3>Slash session controls</h3>
+            <p>Ollama-compatible <code>/set</code>, <code>/load</code>, <code>/save</code> — plus <code>/y</code> to copy fenced code.</p>
+            <pre><code>/set system Be concise. Prefer code.
+/y 2</code></pre>
+          </div>
+          <div class="feature-item">
+            <h3>Themes and extensions</h3>
+            <p>YAML theme packs for markdown and TUI chrome. Drop-in packs add slash recipes without rebuilding.</p>
+            <pre><code>glowllama -s sepia
+glowllama extension list</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</BaseLayout>

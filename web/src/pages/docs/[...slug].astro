@@ -1,0 +1,31 @@
+---
+import { getCollection, render } from 'astro:content';
+import DocsLayout from '../../layouts/DocsLayout.astro';
+
+export async function getStaticPaths() {
+  const pages = await getCollection('docs');
+  const sorted = [...pages].sort((a, b) => a.data.order - b.data.order);
+
+  return sorted.map((page, index) => ({
+    params: { slug: page.id },
+    props: {
+      page,
+      prev: index > 0 ? sorted[index - 1] : null,
+      next: index < sorted.length - 1 ? sorted[index + 1] : null,
+    },
+  }));
+}
+
+const { page, prev, next } = Astro.props;
+const { Content } = await render(page);
+---
+
+<DocsLayout
+  title={page.data.title}
+  description={page.data.description}
+  currentSlug={page.id}
+  prev={prev}
+  next={next}
+>
+  <Content />
+</DocsLayout>

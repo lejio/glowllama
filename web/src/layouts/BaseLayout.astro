@@ -1,0 +1,37 @@
+---
+import Header from '../components/Header.astro';
+import Footer from '../components/Footer.astro';
+import '../styles/global.css';
+
+interface Props {
+  title?: string;
+  description?: string;
+  current?: 'docs' | 'home';
+}
+
+const {
+  title = 'glowllama',
+  description = 'Live Ollama chat in the terminal with Glamour markdown rendering.',
+  current,
+} = Astro.props;
+
+const pageTitle = title === 'glowllama' ? title : `${title} · glowllama`;
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>{pageTitle}</title>
+  </head>
+  <body>
+    <div class="page-shell">
+      <Header current={current} />
+      <slot />
+      <Footer />
+    </div>
+  </body>
+</html>

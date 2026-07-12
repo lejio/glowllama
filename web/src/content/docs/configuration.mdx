@@ -1,0 +1,153 @@
+---
+title: Configuration
+description: config.yaml schema, precedence, and ready-to-copy examples.
+order: 5
+---
+
+# Configuration
+
+<p class="lead">User preferences live in <code>config.yaml</code> under the config directory. Themes style colors; this file owns connection defaults, session defaults, and display text/visibility.</p>
+
+## Config directory
+
+```text
+$CONFIG/glowllama/
+  config.yaml           # this file
+  themes/*.yaml         # theme packs
+  extensions/*/         # drop-in extension packs
+```
+
+Path resolution (`GLOWLLAMA_CONFIG_DIR` overrides everything):
+
+1. `$HOME/.config/glowllama` if that directory already exists
+2. Otherwise `os.UserConfigDir()/glowllama`
+   - Linux: usually `~/.config/glowllama`
+   - macOS: `~/Library/Application Support/glowllama`
+
+`glowllama help` prints the resolved path. On first run, defaults are seeded **only if missing** — existing files are never overwritten.
+
+## Full schema
+
+```yaml
+# Connection / global
+style: dark                 # theme name (must exist under themes/)
+width: 0                    # wrap width; 0 = terminal width
+provider: ollama            # chat provider id
+host: http://localhost:11434
+model: qwen3-coder:30b      # default model when argv omits one
+allow_sidecars: false       # required true + sidecar_sha256 to exec pack binaries
+
+# Session defaults (seed the TUI; /set overrides for the live session)
+session:
+  system: ""                # default system prompt
+  verbose: true             # show tok/s on the status line
+  word_wrap: true
+  keep_history: true        # false → send only system + latest turn
+  format: ""                # "" or "json"
+  think: null               # true | false | omit
+  think_level: ""           # e.g. "high" (wins over think when set)
+  options:                  # passed as Ollama /api/chat options
+    # temperature: 0.7
+    # num_ctx: 8192
+
+# Display (themes still own role *colors* only)
+ui:
+  show_tokens: true         # · N tok on You/Assistant headers
+  show_context: true        # header ring used/max
+  show_welcome: true        # "Connected to Ollama…" banner
+  show_rules: true          # ─── under role headers
+  user_label: "You"
+  assistant_label: "Assistant"
+  input_placeholder: ""     # empty → built-in hint mentioning /help
+```
+
+### Defaults when keys are omitted
+
+| Key | Default |
+|-----|---------|
+| `session.verbose`, `word_wrap`, `keep_history` | `true` |
+| `ui.show_tokens`, `show_context`, `show_welcome`, `show_rules` | `true` |
+| `ui.user_label` / `assistant_label` | `"You"` / `"Assistant"` |
+| `session.format`, `system`, `think*` | empty / unset |
+| `session.options` | `{}` |
+
+## Precedence
+
+| Key | Order |
+|-----|--------|
+| `style`, `width`, `provider`, `host`, `allow_sidecars` | `config.yaml` → env → flags |
+| `model` | `config.yaml` → `OLLAMA_MODEL` → built-in default |
+| `session.*` | `config.yaml` seed → live `/set …` |
+| `ui.*` | `config.yaml` only (read at startup) |
+
+Env overrides: `OLLAMA_HOST`, `OLLAMA_MODEL`, `GLOWLLAMA_STYLE`, `GLOWLLAMA_WIDTH`, `GLOWLLAMA_PROVIDER`, `GLOWLLAMA_ALLOW_SIDECARS`.
+
+Flags: `-s`, `-w`, `-host`, `-provider`.
+
+## Themes vs labels
+
+Theme YAML `chrome.user` / `chrome.assistant` are **ANSI colors** for role headers. The visible strings (`You` / `Assistant`) come from `ui.user_label` / `ui.assistant_label` here — not from themes.
+
+## Examples
+
+### Minimal quiet UI
+
+```yaml
+style: dark
+ui:
+  show_tokens: false
+  show_context: false
+  show_welcome: false
+  show_rules: false
+  user_label: "Me"
+  assistant_label: "Llama"
+```
+
+### Persistent system prompt and context window
+
+```yaml
+model: qwen3-coder:30b
+session:
+  system: "Be concise. Prefer code over prose."
+  options:
+    num_ctx: 32768
+    temperature: 0.3
+```
+
+### Remote host + light theme
+
+```yaml
+style: light
+host: http://gpu-box.local:11434
+model: llama3.2
+session:
+  verbose: true
+ui:
+  show_context: true
+  user_label: "You"
+  assistant_label: "Assistant"
+```
+
+### JSON-mode default (still overridable with `/set`)
+
+```yaml
+session:
+  format: json
+  system: "Reply with valid JSON only."
+```
+
+## Related slash commands
+
+These override the matching `session:` seed until quit:
+
+| Slash | Config seed |
+|-------|-------------|
+| `/set verbose` / `quiet` | `session.verbose` |
+| `/set wordwrap` / `nowordwrap` | `session.word_wrap` |
+| `/set history` / `nohistory` | `session.keep_history` |
+| `/set system …` | `session.system` |
+| `/set format json` / `noformat` | `session.format` |
+| `/set think` / `nothink` | `session.think` / `think_level` |
+| `/set parameter …` | `session.options` |
+
+There are no slash toggles for `ui.show_*` or labels — edit `config.yaml` and restart.

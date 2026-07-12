@@ -176,34 +176,127 @@ In-tree providers register in [`internal/provider`](internal/provider/). Sidecar
 
 ## 5. Sidecar protocol (scaffold)
 
-Stdio NDJSON. Host writes one request line; plugin replies with events.
+A sidecar is a separate executable glowllama `exec`s. It speaks **NDJSON** over stdio: one JSON object per line. Implementation: [`extension/sidecar.go`](extension/sidecar.go). Trust gate: [`internal/cli/root.go`](internal/cli/root.go) `applyExtensionPacks`.
 
-Host → plugin:
+Authors do **not** invent new ops or event names — custom behavior lives in tool `name` / `input` and in the `content` you stream.
+
+### Transport
+
+1. Host verifies `sidecar_sha256` against the file on disk.
+2. Host starts the binary (short-lived: **one request per process**, not a daemon).
+3. Host writes **one** request line to stdin, then closes stdin.
+4. Plugin writes zero or more event lines to stdout, ending with `done` for streaming ops (or a single `ok` / `error` for `ping`).
+5. Host waits for the process to exit.
+
+Stderr is not part of the protocol (safe for debug logs). The hash is re-checked before every start so a swapped binary cannot run under a previously trusted digest.
+
+### Trust gate
+
+Registration at startup requires all of:
+
+- `allow_sidecars: true` (or `GLOWLLAMA_ALLOW_SIDECARS=true`)
+- `provider.sidecar` path in `extension.yaml`
+- `provider.sidecar_sha256` matching the binary
+
+If any check fails, the sidecar is skipped with a stderr warning. Declarative commands and agents in the same pack still load; agents with `entry: sidecar:…` fail at run time if no tool runner was registered.
+
+### Ops (fixed)
+
+`op` means **operation** — the request type. The host only sends these three:
+
+| `op` | Fields | Host expects | Powers |
+|------|--------|--------------|--------|
+| `ping` | — | one line: `{"ok":true}` or `{"error":"…"}` | `chat.Provider.Ping` |
+| `chat` | `model`, `messages` | stream `chunk`… then required `done` | `chat.Provider.StreamChat` |
+| `tool` | `name`, `input` | stream `text` (or `chunk`)… then required `done` | `/agent` with `entry: sidecar:<name>` |
+
+Host → plugin examples:
 
 ```json
 {"op":"ping"}
-{"op":"chat","model":"…","messages":[{"role":"user","content":"…"}]}
-{"op":"tool","name":"run","input":"…"}
+{"op":"chat","model":"qwen3-coder:30b","messages":[{"role":"user","content":"hi"}]}
+{"op":"tool","name":"forecast","input":"nyc"}
 ```
 
-Plugin → host:
+For `tool`, `name` is the suffix of `entry: sidecar:<name>` in the manifest. `input` is the joined args from `/agent <id> […]`.
 
-```json
-{"ok":true}
-{"event":"chunk","content":"…"}
-{"event":"text","content":"…"}
-{"event":"done"}
-{"error":"…"}
+A tool-only sidecar can ignore `chat` and reply with `{"error":"unsupported"}` if asked. Unknown ops are never sent by the host.
+
+### Events (fixed)
+
+Plugin → host lines use these shapes:
+
+| Response | When | Effect |
+|----------|------|--------|
+| `{"ok":true}` | `ping` success | Ping succeeds |
+| `{"error":"…"}` | any op | Fail the call with that message |
+| `{"event":"chunk","content":"…"}` | `chat` (also accepted on `tool`) | Append assistant / tool text |
+| `{"event":"text","content":"…"}` | `tool` | Append tool text |
+| `{"event":"done"}` | end of `chat` or `tool` | Finish the stream (**required**) |
+
+Unknown `event` values are ignored (unless the line also has `error`, or is a lone `ok` mid-stream). There is no registry for custom event names.
+
+### Host wiring
+
+- **`ping` / `chat`** → `extension.SidecarProvider` registered under `provider.id` (falls back to pack `id`). Select with `provider:` / `-provider` / `GLOWLLAMA_PROVIDER`.
+- **`tool`** → `extension.SidecarToolRunner` bound to the pack id for agents with `entry: sidecar:<toolname>`.
+
+Default Ollama chat stays pure HTTP; sidecars are an explicit trust boundary beside that path.
+
+### Minimal worked example
+
+`extension.yaml`:
+
+```yaml
+api_version: 1
+id: demo
+name: Demo sidecar
+agents:
+  - id: echo-tool
+    label: Echo via sidecar
+    entry: sidecar:echo
+provider:
+  id: demo-sidecar
+  sidecar: bin/demo-ext
+  sidecar_sha256: "<paste shasum -a 256 bin/demo-ext>"
 ```
 
-`ping` / `chat` power `chat.Provider`. `tool` powers agents with `entry: sidecar:<name>` (the `<name>` is sent as `name`). See [`extension/sidecar.go`](extension/sidecar.go).
+`bin/demo-ext` (Python sketch — make executable):
+
+```python
+#!/usr/bin/env python3
+import json, sys
+
+req = json.loads(sys.stdin.readline())
+op = req.get("op")
+
+if op == "ping":
+    print(json.dumps({"ok": True}), flush=True)
+elif op == "tool":
+    name, inp = req.get("name"), req.get("input", "")
+    print(json.dumps({"event": "text", "content": f"{name}: {inp}"}), flush=True)
+    print(json.dumps({"event": "done"}), flush=True)
+elif op == "chat":
+    print(json.dumps({"event": "chunk", "content": "hello from sidecar"}), flush=True)
+    print(json.dumps({"event": "done"}), flush=True)
+else:
+    print(json.dumps({"error": f"unknown op {op}"}), flush=True)
+```
+
+```bash
+chmod +x bin/demo-ext
+shasum -a 256 bin/demo-ext   # → sidecar_sha256
+# allow_sidecars: true in config.yaml
+glowllama extension list
+# in TUI: /agent echo-tool hello world
+```
 
 ## 6. Agents (scaffold)
 
 - Packs declare `agents:` entries; they appear in `/agent` and Tab suggestions.
 - `/agent` lists; `/agent <id> [input…]` runs by `entry`:
   - `builtin:echo` (default if empty) — in-process echo stub
-  - `sidecar:<toolname>` — pack sidecar `op=tool` (requires allow_sidecars + matching hash)
+  - `sidecar:<toolname>` — pack sidecar `op=tool` (requires allow_sidecars + matching hash); see §5
 - No multi-step tool loop against a model yet — types live in [`agent/`](agent/).
 
 ## 7. Slash commands (in-tree)

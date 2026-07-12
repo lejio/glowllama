@@ -1,0 +1,94 @@
+---
+title: Getting started
+description: Install glowllama, pull a model, and open your first chat.
+order: 1
+---
+
+# Getting started
+
+<p class="lead">Install glowllama, make sure Ollama is running, and open an interactive chat in under a minute.</p>
+
+## Requirements
+
+- Go 1.22+ (module targets 1.23)
+- [Ollama](https://ollama.com) running locally
+- A pulled model (default: `qwen3-coder:30b`)
+
+## Install
+
+```bash
+go install github.com/geneni/glowllama@latest
+```
+
+Or from a clone of the repo:
+
+```bash
+git clone https://github.com/geneni/glowllama.git
+cd glowllama
+go build -o glowllama .
+```
+
+Confirm the binary is on your `PATH`:
+
+```bash
+glowllama help
+```
+
+## Pull a model
+
+glowllama talks to a **running** Ollama server over HTTP. It does not start `ollama serve` for you.
+
+```bash
+# start Ollama if needed, then pull a model
+ollama pull qwen3-coder:30b
+```
+
+Point at a different host or default model with env vars:
+
+```bash
+export OLLAMA_HOST=http://127.0.0.1:11434
+export OLLAMA_MODEL=qwen3-coder:30b
+```
+
+## First chat
+
+Open the interactive TUI with the default model:
+
+```bash
+glowllama
+```
+
+Or pass a model explicitly:
+
+```bash
+glowllama qwen3-coder:30b
+```
+
+Type a prompt and press Enter. The assistant reply streams in with live Glamour markdown. Try `/help` for slash commands, or see [Usage](/docs/usage) for keybindings.
+
+## One-shot from the shell
+
+Print a finished Glamour-rendered reply to stdout without opening the TUI:
+
+```bash
+glowllama run "create a hello world script in Java"
+
+# with an explicit model
+glowllama run qwen3-coder:30b "explain this error"
+```
+
+## What gets created on first run
+
+The first launch seeds a config directory (never overwrites existing files):
+
+```text
+$CONFIG/glowllama/
+  config.yaml
+  themes/dark.yaml
+  themes/light.yaml
+  extensions/
+```
+
+On macOS that is usually `~/Library/Application Support/glowllama/`. If `~/.config/glowllama/` already exists, that path wins. Run `glowllama help` to print the resolved path.
+
+Next: [Usage](/docs/usage) for the TUI, or [Configuration](/docs/configuration) for `config.yaml`.
