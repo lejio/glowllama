@@ -1,0 +1,125 @@
+---
+title: Themes
+description: Style Glamour markdown and TUI chrome with YAML packs.
+order: 6
+---
+
+# Themes
+
+<p class="lead">One named YAML pack styles both markdown (Glamour) and TUI chrome. There is no hardcoded theme registry in Go — themes load from your config themes directory.</p>
+
+## What a theme controls
+
+- **Markdown:** Glamour prose via `base: dark|light`, plus `code_bg` / `chroma_name`
+- **TUI chrome:** header, status, suggestions, input bar, role colors, errors, meter, spinner
+
+Role **label text** (`You` / `Assistant`) is not part of a theme — set `ui.user_label` / `ui.assistant_label` in [Configuration](/docs/configuration).
+
+## Gallery
+
+| Pack | Role |
+|------|------|
+| `dark` | Default dark (seeded on first run) |
+| `light` | Default light (seeded on first run) |
+| `sepia` | Customization sample in-repo (not auto-seeded) |
+| `nord` | Extra pack in-repo |
+| `dracula` | Extra pack in-repo |
+
+## Install a pack
+
+Copy a YAML file into the themes dir printed by `glowllama help`:
+
+```bash
+# macOS (fresh install uses Application Support):
+cp themes/sepia.yaml ~/Library/Application\ Support/glowllama/themes/
+
+# or XDG / when ~/.config/glowllama already exists:
+cp themes/sepia.yaml ~/.config/glowllama/themes/
+```
+
+Then select it:
+
+```bash
+glowllama -s sepia
+
+# or permanently:
+# style: sepia   in config.yaml
+export GLOWLLAMA_STYLE=sepia
+```
+
+## Theme YAML schema
+
+```yaml
+name: sepia                 # optional; default = filename stem
+base: dark                  # dark | light — Glamour StyleConfig factory
+code_bg: "#2b241c"          # optional; default from base
+chroma_name: glowllama-sepia
+chrome:
+  title: "180"
+  input_bg: "235"
+  # omitted chrome keys merge from the registered dark theme
+```
+
+### Example: minimal custom theme
+
+Save as `themes/ocean.yaml` in your config dir:
+
+```yaml
+name: ocean
+base: dark
+code_bg: "#0b1c24"
+chroma_name: glowllama-ocean
+chrome:
+  title: "39"
+  user: "51"
+  assistant: "81"
+  input_prompt: "39"
+  spinner: "39"
+```
+
+```bash
+glowllama -s ocean
+```
+
+### Example: dark pack (canonical)
+
+```yaml
+name: dark
+base: dark
+code_bg: "#1e1e2e"
+chroma_name: glowllama-dark
+chrome:
+  title: "212"
+  status: "244"
+  user: "39"
+  assistant: "212"
+  error: "196"
+  help: "241"
+  rule: "238"
+  suggest: "244"
+  suggest_active: "212"
+  spinner: "212"
+  meter: "244"
+  meter_warn: "208"
+  input_bg: "236"
+  input_prompt: "212"
+  input_placeholder: "240"
+  input_blur_prompt: "244"
+  input_blur_text: "245"
+```
+
+## Precedence
+
+```text
+EnsureDefaults seed → themes/*.yaml load → config.yaml style/width
+  → GLOWLLAMA_STYLE / WIDTH → -s / -w flags
+```
+
+## Checklist
+
+1. Theme lives under `$CONFIG/glowllama/themes/`
+2. `config.yaml` sets `style:` (or use env / `-s`)
+3. `base` is `dark` or `light`
+4. Restart glowllama and confirm chrome + markdown change
+
+Canonical copies also live in the repo under `themes/` for docs and seeding sync.

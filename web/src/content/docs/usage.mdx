@@ -1,0 +1,91 @@
+---
+title: Usage
+description: TUI keys, multiline prompts, context meter, and selection tips.
+order: 2
+---
+
+# Usage
+
+<p class="lead">glowllama’s interactive mode is a single-line input by default, with multiline prompts, slash suggestions, and a context meter in the header.</p>
+
+## Open the TUI
+
+```bash
+glowllama
+glowllama qwen3-coder:30b
+glowllama -s dark -w 100
+```
+
+The placeholder mentions `/help`. Unknown `/…` commands print a help-style error and are **never** sent to the model.
+
+## Keys
+
+| Key | Action |
+|-----|--------|
+| Enter | Send prompt or slash command; in `"""` multiline, newline (or submit when closing `"""`) |
+| `"""` … `"""` | Multiline prompt |
+| Tab | Accept slash-command suggestion |
+| ↑ / ↓ | Cycle slash suggestions |
+| ← / → | Previous / next submitted prompt (when suggestions are closed) |
+| Ctrl+J | Insert newline without sending |
+| PgUp / PgDn | Scroll transcript |
+| Ctrl+C | Cancel generation (or quit if idle) |
+| Esc | Back one suggestion page |
+| Ctrl+D | Quit (when idle) |
+
+### Example: multiline prompt
+
+```text
+You> """
+... paste a long stack trace or file here
+...
+... """
+```
+
+Closing `"""` on its own line submits the block.
+
+### Example: recall and slash suggestions
+
+1. Type `/se` — suggestions appear for `/set …`
+2. Press Tab or ↑/↓ to fill a command
+3. After sending a few prompts, use ← / → to recall them
+
+## Context meter
+
+After each reply, the header shows a Unicode ring and `used/max` tokens:
+
+- **used** = Ollama `prompt_eval_count + eval_count` from the last turn
+- **max** = effective `num_ctx` (session `/set parameter num_ctx`, else Modelfile parameters from `/api/show`, else model `*.context_length`)
+
+Hide it permanently in config:
+
+```yaml
+# config.yaml
+ui:
+  show_context: false
+```
+
+## Selection and paste
+
+Mouse capture is disabled so you can drag-select transcript text and use your terminal’s copy. Paste into the input normally (bracketed paste is on by default).
+
+For large code blocks, prefer:
+
+```text
+/y        # copy last fenced code block (source only)
+/y 2      # copy code block 2 (1-based) from that reply
+/c        # copy last assistant reply as raw markdown
+```
+
+## Status line
+
+While a reply is in flight you may see **loading model…**, **thinking…**, or **generating…** (with a live tok/s estimate when verbose). After a reply finishes, the status shows Ollama’s reported rate.
+
+Toggle verbose for the session:
+
+```text
+/set verbose
+/set quiet
+```
+
+Or seed it in config — see [Configuration](/docs/configuration).

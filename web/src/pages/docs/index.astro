@@ -1,0 +1,52 @@
+---
+import { getCollection } from 'astro:content';
+import DocsLayout from '../../layouts/DocsLayout.astro';
+
+const pages = (await getCollection('docs')).sort((a, b) => a.data.order - b.data.order);
+
+const highlights = [
+  {
+    href: '/docs/getting-started',
+    title: 'Getting started',
+    description: 'Install glowllama, pull a model, and open your first chat.',
+  },
+  {
+    href: '/docs/configuration',
+    title: 'Configuration',
+    description: 'config.yaml schema, precedence, and ready-to-copy examples.',
+  },
+  {
+    href: '/docs/themes',
+    title: 'Themes',
+    description: 'Style Glamour markdown and TUI chrome with YAML packs.',
+  },
+  {
+    href: '/docs/extensions',
+    title: 'Extensions',
+    description: 'Install the hello pack and author declarative slash recipes.',
+  },
+];
+---
+
+<DocsLayout
+  title="Overview"
+  description="Install glowllama, learn the TUI and CLI, configure themes and extensions."
+  next={pages[0] ?? null}
+>
+  <h1>Overview</h1>
+  <p class="lead">
+    Start with the quickstart, then dig into the CLI, slash commands, config, themes, and
+    extensions — with copy-paste examples throughout.
+  </p>
+
+  <h2>Start here</h2>
+  <ul>
+    {
+      highlights.map((item) => (
+        <li>
+          <a href={item.href}>{item.title}</a> — {item.description}
+        </li>
+      ))
+    }
+  </ul>
+</DocsLayout>

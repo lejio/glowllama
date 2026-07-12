@@ -1,0 +1,276 @@
+---
+title: Extensions
+description: Drop-in packs, slash recipes, and the sidecar NDJSON protocol (ops, events, trust gate).
+order: 7
+---
+
+# Extensions
+
+<p class="lead">Drop-in packs add slash recipes and agents by copying a folder into your config directory. Sidecars are an explicit trust boundary and are off by default.</p>
+
+> Status: scaffolding — YAML recipes and sidecar tools work today. Cloud providers and multi-step agents are stubs; Wasm is not implemented.
+
+## Two ways to extend
+
+| Kind | How installed | What it can do |
+|------|---------------|----------------|
+| **Built-in provider** | Compiled into the binary; `provider:` in config | Full `chat.Provider` (Ollama today; OpenAI stub reserved) |
+| **Drop-in pack** | Folder under `$CONFIG/glowllama/extensions/<id>/` | Declarative slash recipes, agents, optional sidecar |
+
+Themes stay under `themes/` — see [Themes](/docs/themes).
+
+## Quickstart: hello pack
+
+From a clone of the repo:
+
+```bash
+# find your config dir
+glowllama help
+
+# when ~/.config/glowllama exists:
+cp -R examples/extensions/hello ~/.config/glowllama/extensions/hello
+
+# macOS Application Support (if that is your resolved dir):
+cp -R examples/extensions/hello ~/Library/Application\ Support/glowllama/extensions/hello
+
+glowllama extension list
+```
+
+Then in the TUI:
+
+```text
+/hello
+/hello-copy some text
+/agent
+/agent echo hi
+```
+
+`glowllama extension install <url>` is **not** implemented yet.
+
+**Security:** Prefer YAML-only packs (no `provider.sidecar`) unless you trust the author and verified the binary hash. Sidecars run with your user privileges when enabled.
+
+## Pack layout
+
+```text
+extensions/my-ext/
+  extension.yaml    # required
+  bin/…             # optional sidecar
+  README.md         # optional
+```
+
+### `extension.yaml` (api_version: 1)
+
+```yaml
+api_version: 1
+id: hello
+name: Hello
+description: Sample pack
+commands:
+  - names: ["/hello"]
+    usage: "/hello"
+    label: Notice from extension
+    notice: "hello from extension pack"
+  - names: ["/hello-copy"]
+    usage: "/hello-copy [text]"
+    label: Notice and copy
+    actions:
+      - type: notice
+        text: "copied: {{args}}"
+      - type: copy
+        text: "{{args}}"
+agents:
+  - id: echo
+    label: Echo agent
+    entry: builtin:echo
+```
+
+### Recipe verbs
+
+Each command needs `notice` and/or `actions`. If both are set, the notice runs first.
+
+| `type` | Fields | Effect |
+|--------|--------|--------|
+| `notice` | `text` | Status/notice line (`{{args}}` → joined slash args) |
+| `copy` | `text` | Copy to clipboard |
+| `open` | `url` | Open `http://` or `https://` URL via the OS |
+
+Unknown action types are rejected at load time. Recipes never run pack code — only host-implemented verbs.
+
+### Example: open docs from a slash command
+
+```yaml
+commands:
+  - names: ["/docs"]
+    usage: "/docs"
+    label: Open project docs
+    actions:
+      - type: open
+        url: "https://github.com/geneni/glowllama"
+```
+
+## Enabling sidecars
+
+1. Hash the binary you audited:
+
+```bash
+shasum -a 256 bin/hello-ext
+```
+
+2. Put the digest in `extension.yaml` as `sidecar_sha256`.
+
+3. Opt in:
+
+```yaml
+# config.yaml
+allow_sidecars: true
+```
+
+Or `export GLOWLLAMA_ALLOW_SIDECARS=true`.
+
+Without both the opt-in and a matching hash, glowllama skips registering the sidecar (YAML commands/agents in the same pack still load). The hash is checked again before every process start.
+
+## Sidecar protocol
+
+A sidecar is a separate executable glowllama `exec`s. It speaks **NDJSON** over stdio: one JSON object per line. Authors do **not** invent new ops or event names — custom behavior lives in tool `name` / `input` and in the `content` you stream.
+
+### Transport
+
+1. Host verifies `sidecar_sha256` against the file on disk.
+2. Host starts the binary (short-lived: **one request per process**, not a daemon).
+3. Host writes **one** request line to stdin, then closes stdin.
+4. Plugin writes zero or more event lines to stdout, ending with `done` for streaming ops (or a single `ok` / `error` for `ping`).
+5. Host waits for the process to exit.
+
+Stderr is not part of the protocol (safe for your own debug logs).
+
+### Trust gate
+
+Registration at startup requires all of:
+
+- `allow_sidecars: true` (or `GLOWLLAMA_ALLOW_SIDECARS=true`)
+- `provider.sidecar` path in `extension.yaml`
+- `provider.sidecar_sha256` matching the binary
+
+If any check fails, the sidecar is skipped with a stderr warning. Declarative commands and agents in the same pack still load; agents with `entry: sidecar:…` fail at run time if no tool runner was registered.
+
+### Ops (fixed)
+
+`op` means **operation** — the request type. The host only sends these three:
+
+| `op` | Fields | Host expects | Powers |
+|------|--------|--------------|--------|
+| `ping` | — | one line: `{"ok":true}` or `{"error":"…"}` | `chat.Provider.Ping` |
+| `chat` | `model`, `messages` | stream `chunk`… then required `done` | `chat.Provider.StreamChat` |
+| `tool` | `name`, `input` | stream `text` (or `chunk`)… then required `done` | `/agent` with `entry: sidecar:<name>` |
+
+Examples the host writes:
+
+```json
+{"op":"ping"}
+{"op":"chat","model":"qwen3-coder:30b","messages":[{"role":"user","content":"hi"}]}
+{"op":"tool","name":"forecast","input":"nyc"}
+```
+
+For `tool`, `name` is the suffix of `entry: sidecar:<name>` in the manifest. `input` is the joined args from `/agent <id> […]`.
+
+A tool-only sidecar can ignore `chat` and reply with `{"error":"unsupported"}` if asked. Unknown ops are never sent by the host.
+
+### Events (fixed)
+
+Plugin → host lines use these shapes:
+
+| Response | When | Effect |
+|----------|------|--------|
+| `{"ok":true}` | `ping` success | Ping succeeds |
+| `{"error":"…"}` | any op | Fail the call with that message |
+| `{"event":"chunk","content":"…"}` | `chat` (also accepted on `tool`) | Append assistant / tool text |
+| `{"event":"text","content":"…"}` | `tool` | Append tool text |
+| `{"event":"done"}` | end of `chat` or `tool` | Finish the stream (**required**) |
+
+Unknown `event` values are ignored (unless the line also has `error`, or is a lone `ok` mid-stream). There is no registry for custom event names.
+
+### Host wiring
+
+- **`ping` / `chat`** → registered as a `chat.Provider` under `provider.id` (falls back to pack `id`). Select it with `provider:` in `config.yaml`, `-provider`, or `GLOWLLAMA_PROVIDER`.
+- **`tool`** → registered as a pack-bound tool runner for agents with `entry: sidecar:<toolname>`.
+
+Default Ollama chat stays pure HTTP; sidecars are an explicit trust boundary beside that path.
+
+### Minimal worked example
+
+`extension.yaml`:
+
+```yaml
+api_version: 1
+id: demo
+name: Demo sidecar
+agents:
+  - id: echo-tool
+    label: Echo via sidecar
+    entry: sidecar:echo
+provider:
+  id: demo-sidecar
+  sidecar: bin/demo-ext
+  sidecar_sha256: "<paste shasum -a 256 bin/demo-ext>"
+```
+
+`bin/demo-ext` (Python sketch — make executable):
+
+```python
+#!/usr/bin/env python3
+import json, sys
+
+req = json.loads(sys.stdin.readline())
+op = req.get("op")
+
+if op == "ping":
+    print(json.dumps({"ok": True}), flush=True)
+elif op == "tool":
+    name, inp = req.get("name"), req.get("input", "")
+    print(json.dumps({"event": "text", "content": f"{name}: {inp}"}), flush=True)
+    print(json.dumps({"event": "done"}), flush=True)
+elif op == "chat":
+    print(json.dumps({"event": "chunk", "content": "hello from sidecar"}), flush=True)
+    print(json.dumps({"event": "done"}), flush=True)
+else:
+    print(json.dumps({"error": f"unknown op {op}"}), flush=True)
+```
+
+```bash
+chmod +x bin/demo-ext
+shasum -a 256 bin/demo-ext   # → sidecar_sha256
+# allow_sidecars: true in config.yaml
+glowllama extension list
+# in TUI: /agent echo-tool hello world
+```
+
+## Agents
+
+See [Sidecar protocol](#sidecar-protocol) for `op=tool` details.
+
+- Packs declare `agents:`; they appear in `/agent` and Tab suggestions
+- `/agent` lists; `/agent <id> [input…]` runs by `entry`:
+  - `builtin:echo` — in-process echo stub
+  - `sidecar:<toolname>` — pack sidecar `op=tool` (requires allow + hash)
+- No multi-step tool loop against a model yet
+
+```text
+/agent
+/agent echo hello world
+```
+
+## Slash merge rules
+
+Built-ins live in the TUI. Pack commands merge as extras at start.
+
+- Any input starting with `/` is a command path — never a chat prompt
+- Unknown `/foo` still never reaches the model
+
+## Checklist
+
+1. Folder under `extensions/<id>/` with `extension.yaml`
+2. `api_version: 1` and unique `id`
+3. Command names start with `/` and include `notice` and/or `actions`
+4. Action types only `notice` / `copy` / `open`
+5. `glowllama extension list` shows the pack
+6. Manual: try your command and `/agent` if declared

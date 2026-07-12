@@ -1,0 +1,80 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import InstallSnippet from '../components/InstallSnippet.astro';
+---
+
+<BaseLayout
+  title="glowllama"
+  description="A simple TUI for Ollama with themes, extensions, and live markdown in the terminal."
+  current="home"
+>
+  <main>
+    <section class="hero">
+      <div class="container">
+        <h1 class="hero__brand">glowllama</h1>
+        <p class="hero__headline">A simple TUI for Ollama</p>
+        <p class="hero__lead">
+          Familiar terminal chat with live markdown, YAML themes, and drop-in
+          extensions — on top of your local Ollama.
+        </p>
+        <div class="hero__install">
+          <InstallSnippet />
+        </div>
+        <div class="hero__actions">
+          <a class="btn btn--primary" href="/docs/getting-started">Get started</a>
+          <a class="btn btn--secondary" href="/docs">Docs</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section section--surface">
+      <div class="container">
+        <h2 class="section__title">Same Ollama. Clearer chat.</h2>
+        <div class="diff-block">
+          <p>
+            Keep using your local Ollama models and session habits.
+            <code>ollama run</code> dumps raw markdown as it streams; glowllama
+            re-renders the reply live with Glamour so code and prose stay readable.
+          </p>
+          <pre><code># interactive TUI
+glowllama
+
+# one-shot → Glamour on stdout
+glowllama run "create a hello world script in Java"</code></pre>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <h2 class="section__title">Simple by design</h2>
+        <p class="section__lead">
+          A focused terminal UI: chat, themes, and extensions — nothing else to learn first.
+        </p>
+        <div class="feature-list">
+          <div class="feature-item">
+            <h3>Simple TUI</h3>
+            <p>
+              Interactive chat with Ollama-compatible slash controls —
+              <code>/set</code>, <code>/load</code>, <code>/save</code> — plus helpers like <code>/y</code> to copy fenced code.
+            </p>
+            <pre><code>glowllama qwen3-coder:30b
+/set system Be concise. Prefer code.</code></pre>
+          </div>
+          <div class="feature-item">
+            <h3>Themes</h3>
+            <p>YAML packs style Glamour markdown and TUI chrome. Seed dark/light on first run, or drop in sepia, nord, dracula, and your own.</p>
+            <pre><code>glowllama -s sepia
+# or: style: nord in config.yaml</code></pre>
+          </div>
+          <div class="feature-item">
+            <h3>Extensions</h3>
+            <p>Copy a folder into <code>extensions/</code> for slash recipes and agents — no rebuild. Sidecars stay opt-in and hashed.</p>
+            <pre><code>glowllama extension list
+# /hello  ·  /agent echo hi</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</BaseLayout>

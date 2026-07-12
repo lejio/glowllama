@@ -1,0 +1,94 @@
+---
+title: Slash commands
+description: Session commands, /set options, and copy helpers with worked examples.
+order: 4
+---
+
+# Slash commands
+
+<p class="lead">Anything starting with <code>/</code> is a command path — never a chat prompt. Unknown commands print help-style errors and are not forwarded to the model.</p>
+
+Type `/help` in the TUI for the live list. `/help shortcuts` shows keybindings.
+
+## Session commands
+
+| Command | Action |
+|---------|--------|
+| `/help`, `/?` | Show command list |
+| `/help shortcuts` | Show keybindings |
+| `/clear` | Clear chat history and transcript (keeps system message) |
+| `/show <topic>` | Model metadata (`info`, `license`, `modelfile`, `parameters`, `system`, `template`) |
+| `/load <model>` | Switch model and clear chat |
+| `/agent [id] […]` | List or run extension agents |
+| `/save <name>` | Create a derived Ollama model from this session (`/api/create`) |
+| `/bye`, `/exit`, `/quit` | Quit |
+
+### Example: inspect then switch model
+
+```text
+/show info
+/show parameters
+/load llama3.2
+```
+
+### Example: save a tuned session as a new model
+
+```text
+/set system You are a terse Go reviewer.
+/set parameter temperature 0.2
+# …chat a bit…
+/save go-reviewer
+```
+
+`/save` creates an Ollama model (same idea as upstream `ollama run` `/save`), not a local transcript file.
+
+## `/set` options
+
+These override the matching `session:` seed from `config.yaml` until you quit:
+
+| Slash | Effect |
+|-------|--------|
+| `/set parameter <name> <value>` | Persist option for every `/api/chat` |
+| `/set system …` | Set system prompt |
+| `/set history` / `nohistory` | Full context, or only system + latest turn |
+| `/set wordwrap` / `nowordwrap` | Toggle wrap width |
+| `/set format json` / `noformat` | JSON mode on/off |
+| `/set verbose` / `quiet` | Show or hide tok/s |
+| `/set think` / `nothink` [level] | Pass `think` on chat |
+
+### Example: coding session
+
+```text
+/set system Prefer Go. Be concise. Show full files.
+/set parameter num_ctx 32768
+/set parameter temperature 0.3
+/set verbose
+```
+
+### Example: one-shot context (no history)
+
+```text
+/set nohistory
+```
+
+Each user message is sent with the system prompt only — useful for isolated prompts without growing context.
+
+## glowllama extras
+
+| Command | Action |
+|---------|--------|
+| `/c` or `/copy` | Copy last assistant reply (raw markdown) |
+| `/y` | Copy last fenced code block (source only) |
+| `/y 2` | Copy code block 2 (1-based) from that reply |
+
+### Example: grab code from a reply
+
+If the assistant returned two fences (explanation + code), copy the code with:
+
+```text
+/y 2
+```
+
+## Extension commands
+
+Drop-in packs can add more slash recipes (for example `/hello` from the sample pack). See [Extensions](/docs/extensions).

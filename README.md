@@ -140,7 +140,19 @@ Fenced code is drawn as a full-width background panel. While a reply is in fligh
 | `GLOWLLAMA_PROVIDER` | Chat provider id (default `ollama`; overrides `config.yaml`) |
 | `GLOWLLAMA_ALLOW_SIDECARS` | Allow extension sidecar binaries (`true`/`false`; default off) |
 
-### Config, themes, and extensions
+## Docs site
+
+An Astro landing page and example-rich docs live under [`web/`](web/):
+
+```bash
+cd web
+npm install
+npm run dev
+```
+
+Then open [http://localhost:4321](http://localhost:4321). The site covers getting started, CLI, slash commands, configuration, themes, and extensions.
+
+## Config, themes, and extensions
 
 On first run, glowllama seeds a config directory with `config.yaml`, `themes/dark.yaml` + `themes/light.yaml`, and an empty `extensions/` folder.
 
